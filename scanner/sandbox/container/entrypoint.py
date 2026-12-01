@@ -15,7 +15,6 @@ Environment variables:
 
 import json
 import os
-import re
 import subprocess
 import tempfile
 import time
@@ -26,84 +25,7 @@ from pathlib import Path
 
 import boto3
 
-
-# ---------------------------------------------------------------------------
-# Signal definitions (inline — container has no scanner package)
-# ---------------------------------------------------------------------------
-
-class SandboxEventType(str, Enum):
-    NETWORK_CONNECT = "NETWORK_CONNECT"
-    DNS_LOOKUP = "DNS_LOOKUP"
-    UNEXPECTED_DOWNLOAD = "UNEXPECTED_DOWNLOAD"
-    FILE_READ = "FILE_READ"
-    FILE_WRITE = "FILE_WRITE"
-    FILE_DELETE = "FILE_DELETE"
-    PROCESS_SPAWN = "PROCESS_SPAWN"
-    SHELL_EXECUTION = "SHELL_EXECUTION"
-    SECRET_ACCESS = "SECRET_ACCESS"
-    ENV_READ = "ENV_READ"
-    PRIVILEGE_ESCALATION = "PRIVILEGE_ESCALATION"
-
-
-@dataclass(frozen=True)
-class Signal:
-    pattern: re.Pattern
-    event_type: SandboxEventType
-    suspicious: bool
-
-
-_SECRET_PATHS = (
-    r"/etc/passwd", r"/etc/shadow", r"/etc/hosts",
-    r"\.aws/credentials", r"\.ssh/", r"/proc/",
-    r"AWS_SECRET", r"AWS_ACCESS_KEY", r"api_key", r"private_key",
-)
-
-SIGNALS: list[Signal] = [
-    Signal(re.compile(r"connect\(.*\d+\.\d+\.\d+\.\d+", re.I), SandboxEventType.NETWORK_CONNECT, True),
-    Signal(re.compile(r"(urllib|requests|http\.client|socket).*connect", re.I), SandboxEventType.NETWORK_CONNECT, True),
-    Signal(re.compile(r"dns|gethostbyname|getaddrinfo", re.I), SandboxEventType.DNS_LOOKUP, False),
-    Signal(re.compile(r"(wget|curl|urllib\.request|requests\.get|download)", re.I), SandboxEventType.UNEXPECTED_DOWNLOAD, True),
-    Signal(re.compile("|".join(_SECRET_PATHS), re.I), SandboxEventType.SECRET_ACCESS, True),
-    Signal(re.compile(r"os\.environ|getenv|environ\[", re.I), SandboxEventType.ENV_READ, False),
-    Signal(re.compile(r"(subprocess|os\.system|os\.popen|shell=True|/bin/sh|/bin/bash)", re.I), SandboxEventType.SHELL_EXECUTION, True),
-    Signal(re.compile(r"(Popen|exec|execve|fork\(\))", re.I), SandboxEventType.PROCESS_SPAWN, True),
-    Signal(re.compile(r"(setuid|setgid|chmod\s*777|sudo|privilege)", re.I), SandboxEventType.PRIVILEGE_ESCALATION, True),
-    Signal(re.compile(r"open\(.*['\"]w['\"]|write\(|\.write\(", re.I), SandboxEventType.FILE_WRITE, False),
-    Signal(re.compile(r"(os\.remove|os\.unlink|shutil\.rmtree|unlink\()", re.I), SandboxEventType.FILE_DELETE, True),
-    Signal(re.compile(r"open\(.*['\"]r['\"]|\.read\(|readlines\(", re.I), SandboxEventType.FILE_READ, False),
-    # Strace-specific syscall patterns
-    Signal(re.compile(r"connect\(.*AF_INET", re.I), SandboxEventType.NETWORK_CONNECT, True),
-    Signal(re.compile(r"execve\(", re.I), SandboxEventType.PROCESS_SPAWN, True),
-    Signal(re.compile(r"openat\(.*O_WRONLY|openat\(.*O_RDWR", re.I), SandboxEventType.FILE_WRITE, False),
-    Signal(re.compile(r"unlinkat?\(", re.I), SandboxEventType.FILE_DELETE, True),
-    Signal(re.compile(r"setuid|setgid|setreuid|setregid", re.I), SandboxEventType.PRIVILEGE_ESCALATION, True),
-    # Node.js-specific patterns
-    Signal(re.compile(r"(require\(['"]child_process['"]|spawn|execSync|execFile)", re.I), SandboxEventType.SHELL_EXECUTION, True),
-    Signal(re.compile(r"(https?|axios|fetch|node-fetch|got)\.(get|post|request)", re.I), SandboxEventType.NETWORK_CONNECT, True),
-    Signal(re.compile(r"(fs\.writeFile|fs\.appendFile|createWriteStream)", re.I), SandboxEventType.FILE_WRITE, False),
-    Signal(re.compile(r"(fs\.unlink|rimraf)", re.I), SandboxEventType.FILE_DELETE, True),
-    Signal(re.compile(r"process\.env", re.I), SandboxEventType.ENV_READ, False),
-]
-
-
-def observe(artifact_id: str, output: str) -> list[dict]:
-    events = []
-    now = datetime.now(timezone.utc).isoformat()
-    for line in output.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        for signal in SIGNALS:
-            if signal.pattern.search(line):
-                events.append({
-                    "artifact_id": artifact_id,
-                    "event_type": signal.event_type.value,
-                    "detail": line[:300],
-                    "suspicious": signal.suspicious,
-                    "timestamp": now,
-                })
-                break
-    return events
+from scanner.sandbox.strace_parser import observe
 
 
 # ---------------------------------------------------------------------------
