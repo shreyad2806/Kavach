@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import datetime
 import signal
 import socket
 import threading
@@ -76,6 +77,12 @@ class SecurityEventPersistHandler:
 
         import json
 
+        occurred_at = datetime.fromisoformat(
+            payload["timestamp"].replace("Z", "+00:00")
+        )
+        if occurred_at.tzinfo is None:
+            raise ValueError("security event timestamp must include a timezone")
+
         with self._store.connection() as conn, conn.cursor() as cur:
             cur.execute(
                 """INSERT INTO security_events
@@ -86,7 +93,7 @@ class SecurityEventPersistHandler:
                    ON CONFLICT (event_id) DO NOTHING""",
                 (
                     payload["event_id"],
-                    payload["timestamp"],
+                    occurred_at,
                     payload.get("workflow_id"),
                     payload["event_type"],
                     payload["policy_decision"],
