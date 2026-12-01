@@ -255,6 +255,7 @@ function ScannerPage(){
           </select>
           <label className="caps-label" htmlFor="artifact-url">PUBLIC HTTPS ARCHIVE / PACKAGE URL</label>
           <input id="artifact-url" className="ref-scenario-button" type="url" value={sourceUrl} onChange={e=>setSourceUrl(e.target.value)} placeholder="https://github.com/owner/repository/archive/refs/heads/main.zip" disabled={phase==="submitting"||phase==="polling"}/>
+          <small className="demo-caption">Use a direct archive URL (GitHub: Code → Download ZIP), package file URL, or generic archive URL. Repository landing pages are not archives.</small>
           <div className="button-row">
             <Button kind="outline" onClick={clear}>Clear</Button>
             <Button onClick={scan} disabled={!sourceUrl.trim()||phase==="submitting"||phase==="polling"} icon={ScanLine}>{phase==="submitting"?"Submitting…":phase==="polling"?"Scanning…":"Submit for scan"}</Button>
