@@ -13,6 +13,14 @@ from agents.supervisor.service import WorkflowSupervisor, _WorkflowStopped
 from agents.supervisor.models import WorkflowStatus
 from shield.persistence.postgres import PostgresStore
 from shield.persistence.workflows import WorkflowRepository, WorkflowTransitionConflict
+from shield.runtime.services import reset_shield_runtime
+
+
+@pytest.fixture(autouse=True)
+def clean_shield_runtime():
+    reset_shield_runtime()
+    yield
+    reset_shield_runtime()
 
 
 @pytest.fixture(scope="module")
