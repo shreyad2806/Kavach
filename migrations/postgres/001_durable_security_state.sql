@@ -79,7 +79,7 @@ CREATE INDEX IF NOT EXISTS workflow_events_workflow_time_idx
     ON workflow_events (workflow_id, occurred_at ASC);
 
 -- Transactional outbox: enqueue domain work in the same transaction as the
--- state transition. Workers claim jobs with FOR UPDATE SKIP LOCKED.
+-- state transition. Workers use an atomic row-locking claim query in worker code.
 CREATE TABLE IF NOT EXISTS kavach_job_outbox (
     job_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     topic TEXT NOT NULL,
