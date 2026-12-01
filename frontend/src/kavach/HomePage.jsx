@@ -1,10 +1,10 @@
 import { useRef, useState, useEffect } from "react";
 import {
-  ArrowRight, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList,
+  ArrowRight, BarChart3, Check, ChevronDown, ClipboardList,
   Info, Layers, Play, ShieldCheck, Zap, FlaskConical,
 } from "lucide-react";
 import HeroVisual from "./HeroVisual.jsx";
-import { LAUNCH_STEPS, SCENARIOS } from "./data.js";
+import { SCENARIOS } from "./data.js";
 
 const CAPS = [
   { icon: Zap, a: "Simulate", b: "Threats" },
@@ -13,7 +13,7 @@ const CAPS = [
   { icon: BarChart3, a: "Analyze", b: "Results" },
 ];
 
-export default function HomePage({ runs, navigate, onRun, backend = "offline", env = "simulator" }) {
+export default function HomePage({ runs, navigate, onRun, backend = "offline" }) {
   const [selected, setSelected] = useState(SCENARIOS[0].id);
   const [open, setOpen] = useState(false);
   const [how, setHow] = useState(false);
@@ -61,7 +61,7 @@ export default function HomePage({ runs, navigate, onRun, backend = "offline", e
             <span className="kv-play-ring"><Play size={26} fill="currentColor" /></span>
             <div>
               <h3>Start a Security Simulation</h3>
-              <p>Run a pre-built scenario or design a custom workflow.</p>
+              <p>Select one scenario and run its dedicated security checks.</p>
             </div>
             <button className="kv-how" onClick={() => setHow((v) => !v)} aria-expanded={how}>
               <Info size={18} /> How it works
@@ -75,20 +75,6 @@ export default function HomePage({ runs, navigate, onRun, backend = "offline", e
               resulting trace appears under Audit &amp; Traces. No external system is called.
             </p>
           )}
-
-          <ol className="kv-steps">
-            {LAUNCH_STEPS.map((s, i) => (
-              <li key={s.n}>
-                <button
-                  className={i === 0 ? "is-active" : ""}
-                  onClick={() => s.to && navigate(s.to)}
-                >
-                  <span>{s.n}</span>{s.label}
-                </button>
-                {i < LAUNCH_STEPS.length - 1 && <hr />}
-              </li>
-            ))}
-          </ol>
 
           <div className="kv-run-row">
             <div className="kv-select" ref={menuRef}>
@@ -111,7 +97,7 @@ export default function HomePage({ runs, navigate, onRun, backend = "offline", e
               )}
             </div>
             <button className="kv-run" onClick={() => onRun(current)}>
-              <Play size={18} fill="currentColor" /> {env === "production" ? "Run Live Simulation" : "Run Simulation"}
+              <Play size={18} fill="currentColor" /> Run Simulation
             </button>
           </div>
         </section>
@@ -129,42 +115,6 @@ export default function HomePage({ runs, navigate, onRun, backend = "offline", e
             <li><i className="unknown" />Durable state · persistence pending</li>
           </ul>
           <p className="kv-status-note">Reachability only — this does not imply scanner readiness or production enforcement health.</p>
-        </section>
-
-        {/* QUICK SCENARIOS */}
-        <section className="kv-card kv-quick">
-          <header>
-            <Zap size={26} strokeWidth={1.6} />
-            <div>
-              <h3>Quick Scenarios</h3>
-              <p>Explore common security challenges, from data access to supply chain attacks.</p>
-            </div>
-            <button className="kv-link" onClick={() => navigate("scenarios")}>
-              View all scenarios <ArrowRight size={17} />
-            </button>
-          </header>
-          <div className="kv-rail-wrap">
-            <button className="kv-arrow left" onClick={() => scroll(-1)} aria-label="Previous scenarios"><ChevronLeft size={18} /></button>
-            <div className="kv-rail" ref={rail}>
-              {SCENARIOS.map((s) => {
-                const Icon = s.quickIcon;
-                return (
-                  <button
-                    key={s.id}
-                    className={"kv-sc" + (s.id === selected ? " is-picked" : "")}
-                    onClick={() => setSelected(s.id)}
-                    onDoubleClick={() => onRun(s)}
-                  >
-                    <Icon size={30} strokeWidth={1.6} />
-                    <b>{s.title[0]}<br />{s.title[1]}</b>
-                    <p>{s.short}</p>
-                    <span className={"kv-lvl " + s.level.toLowerCase()}>{s.level}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <button className="kv-arrow right" onClick={() => scroll(1)} aria-label="Next scenarios"><ChevronRight size={18} /></button>
-          </div>
         </section>
 
         {/* RECENT */}

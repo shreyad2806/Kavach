@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Bell, ChevronDown, ChevronRight, Menu, Moon, Play, PlusCircle, Search, Shield, Sun,
+  Bell, ChevronDown, ChevronRight, Menu, Moon, Search, Shield, Sun,
 } from "lucide-react";
 import { NAV_GROUPS, PAGE_TITLES } from "./data.js";
 
@@ -59,7 +59,7 @@ export function Sidebar({ backend = "offline", page, onNavigate, expanded, onTog
 }
 
 export function TopBar({
-  page, env, onEnv, search, onSearch, onSearchSubmit, theme, onTheme, notice, onNotice,
+  page, search, onSearch, onSearchSubmit, theme, onTheme, notice, onNotice,
 }) {
   const inputRef = useRef(null);
   const [menu, setMenu] = useState(false);
@@ -78,14 +78,7 @@ export function TopBar({
 
   return (
     <header className="kv-top">
-      <div className="kv-env" role="tablist" aria-label="Environment">
-        <button role="tab" aria-selected={env === "simulator"} className={env === "simulator" ? "is-on" : ""} onClick={() => onEnv("simulator")}>
-          <Play size={15} fill="currentColor" /> Simulator
-        </button>
-        <button role="tab" aria-selected={env === "production"} className={env === "production" ? "is-on" : ""} onClick={() => onEnv("production")}>
-          <PlusCircle size={17} strokeWidth={1.6} /> Production
-        </button>
-      </div>
+      <div className="kv-top-label"><Shield size={17}/><span>SIMULATOR</span></div>
 
       <label className="kv-search">
         <Search size={18} />
@@ -129,13 +122,13 @@ export function TopBar({
   );
 }
 
-export function Crumbs({ page, env }) {
+export function Crumbs({ page }) {
   return (
     <div className="kv-crumbs">
       <b>KAVACH</b>
       <ChevronRight size={15} />
       <span>{PAGE_TITLES[page] || "Home"}</span>
-      <em className="kv-chip"><i /> {env === "production" ? "PRODUCTION" : "SIMULATOR"}</em>
+      <em className="kv-chip"><i /> SIMULATOR</em>
     </div>
   );
 }
