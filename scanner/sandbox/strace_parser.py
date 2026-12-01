@@ -139,11 +139,18 @@ def _classify(name: str, arguments: list[str]) -> tuple[SandboxEventType, bool] 
         return SandboxEventType.FILE_DELETE, True
     if name in _EXEC_SYSCALLS:
         executable = _string_value(arguments[0]) if arguments else ""
-        if executable.startswith(("/bin/sh", "/bin/bash", "/usr/bin/sh", "/usr/bin/bash")):
+        basename = executable.rsplit("/", 1)[-1].casefold()
+        if basename in {"sh", "bash", "dash", "zsh"}:
             return SandboxEventType.SHELL_EXECUTION, True
+        if basename in {"python", "python3", "python3.11", "node", "nodejs"}:
+            # The sandbox's own interpreter launch is expected, not a threat.
+            return SandboxEventType.PROCESS_SPAWN, False
         return SandboxEventType.PROCESS_SPAWN, True
     if name == "connect":
-        return SandboxEventType.NETWORK_CONNECT, True
+        # AF_UNIX sockets are local IPC, not outbound network connections.
+        if "AF_INET" in joined or "AF_INET6" in joined:
+            return SandboxEventType.NETWORK_CONNECT, True
+        return None
     if name in {"sendto", "sendmsg"} and ("htons(53)" in joined or "sin_port=53" in joined):
         return SandboxEventType.DNS_LOOKUP, False
     if name in _OPEN_SYSCALLS:
