@@ -399,7 +399,20 @@ class WorkflowSupervisor:
                 detail={"error": workflow.error},
             )
 
-        if workflow.status == WorkflowStatus.RUNNING:
+        # A stop can arrive while the final phase is in flight. There may
+        # be no next phase boundary to observe it, so settle STOPPING here too.
+        stop_requested = (
+            workflow.status == WorkflowStatus.STOPPING
+            or (
+                workflow.status == WorkflowStatus.RUNNING
+                and self._stop_check_for(workflow.workflow_id)()
+            )
+        )
+        if stop_requested:
+            workflow.status = WorkflowStatus.STOPPED
+            workflow.completed_at = datetime.now(timezone.utc)
+            self._record_event(workflow, WorkflowEventType.WORKFLOW_STOPPED)
+        elif workflow.status == WorkflowStatus.RUNNING:
             workflow.status = WorkflowStatus.COMPLETED
             workflow.completed_at = datetime.now(timezone.utc)
             self._record_event(workflow, WorkflowEventType.WORKFLOW_COMPLETED)
