@@ -143,9 +143,9 @@ class OutboxWorker:
     def poll_once(self) -> int:
         """Claim and process one batch; returns the number of claimed jobs."""
         jobs = self.outbox.claim(self.worker_id, limit=self.batch_size)
+        # Once a batch is leased, settle every claimed row before honoring
+        # shutdown; otherwise unprocessed rows remain locked until expiry.
         for job in jobs:
-            if self._stop.is_set():
-                break
             self._process(job)
         return len(jobs)
 
