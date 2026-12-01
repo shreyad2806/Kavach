@@ -98,6 +98,15 @@ FAKE_ARTIFACT_BYTES = b"fake package content"
 # DOWNLOADER TESTS
 # ==============================================================================
 
+def _mock_opener(response=None, error=None):
+    opener = MagicMock()
+    if error is not None:
+        opener.open.side_effect = error
+    else:
+        opener.open.return_value = response
+    return opener
+
+
 def test_fetch_success():
     mock_resp = MagicMock()
     mock_resp.read.return_value = FAKE_ARTIFACT_BYTES
@@ -105,7 +114,8 @@ def test_fetch_success():
     mock_resp.__enter__ = lambda s: s
     mock_resp.__exit__ = MagicMock(return_value=False)
 
-    with patch("urllib.request.urlopen", return_value=mock_resp):
+    with patch("scanner.gateway.downloader._check_ssrf"), \
+         patch("urllib.request.build_opener", return_value=_mock_opener(mock_resp)):
         data = fetch("https://example.com/pkg.tar.gz")
     assert data == FAKE_ARTIFACT_BYTES
 
@@ -116,7 +126,8 @@ def test_fetch_too_large_via_content_length():
     mock_resp.__enter__ = lambda s: s
     mock_resp.__exit__ = MagicMock(return_value=False)
 
-    with patch("urllib.request.urlopen", return_value=mock_resp):
+    with patch("scanner.gateway.downloader._check_ssrf"), \
+         patch("urllib.request.build_opener", return_value=_mock_opener(mock_resp)):
         with pytest.raises(ArtifactTooLargeError):
             fetch("https://example.com/huge.tar.gz")
 
@@ -128,16 +139,39 @@ def test_fetch_too_large_via_body():
     mock_resp.__enter__ = lambda s: s
     mock_resp.__exit__ = MagicMock(return_value=False)
 
-    with patch("urllib.request.urlopen", return_value=mock_resp):
+    with patch("scanner.gateway.downloader._check_ssrf"), \
+         patch("urllib.request.build_opener", return_value=_mock_opener(mock_resp)):
         with pytest.raises(ArtifactTooLargeError):
             fetch("https://example.com/huge.tar.gz")
 
 
 def test_fetch_network_error():
     from urllib.error import URLError
-    with patch("urllib.request.urlopen", side_effect=URLError("connection refused")):
+    with patch("scanner.gateway.downloader._check_ssrf"), \
+         patch("urllib.request.build_opener", return_value=_mock_opener(error=URLError("connection refused"))):
         with pytest.raises(DownloadError):
             fetch("https://unreachable.example.com/pkg.tar.gz")
+
+
+def test_check_ssrf_rejects_non_https_url():
+    from scanner.gateway.downloader import SSRFBlockedError, _check_ssrf
+    with pytest.raises(SSRFBlockedError):
+        _check_ssrf("http://example.com/pkg.tar.gz")
+
+
+def test_check_ssrf_rejects_private_dns_result():
+    from scanner.gateway.downloader import SSRFBlockedError, _check_ssrf
+    private_result = (None, None, None, None, ("10.0.0.8", 0))
+    with patch("socket.getaddrinfo", return_value=[private_result]):
+        with pytest.raises(SSRFBlockedError):
+            _check_ssrf("https://example.com/pkg.tar.gz")
+
+
+def test_check_ssrf_accepts_public_dns_result():
+    from scanner.gateway.downloader import _check_ssrf
+    public_result = (None, None, None, None, ("93.184.216.34", 0))
+    with patch("socket.getaddrinfo", return_value=[public_result]):
+        _check_ssrf("https://example.com/pkg.tar.gz")
 
 
 # ==============================================================================

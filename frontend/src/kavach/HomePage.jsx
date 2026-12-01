@@ -4,7 +4,7 @@ import {
   Info, Layers, Play, ShieldCheck, Zap, FlaskConical,
 } from "lucide-react";
 import HeroVisual from "./HeroVisual.jsx";
-import { LAUNCH_STEPS, SCENARIOS, SYSTEM_COMPONENTS } from "./data.js";
+import { LAUNCH_STEPS, SCENARIOS } from "./data.js";
 
 const CAPS = [
   { icon: Zap, a: "Simulate", b: "Threats" },
@@ -121,13 +121,14 @@ export default function HomePage({ runs, navigate, onRun, backend = "offline", e
           <header>
             <Layers size={26} strokeWidth={1.6} />
             <h3>System Status</h3>
-            <em className={"kv-ok " + backend}>{backend === "online" ? "Operational" : backend === "checking" ? "Checking…" : "Demo mode"}</em>
+            <em className={"kv-ok " + backend}>{backend === "online" ? "API reachable" : backend === "checking" ? "Checking…" : "Offline"}</em>
           </header>
           <ul>
-            {SYSTEM_COMPONENTS.map((c) => (
-              <li key={c}><i className={backend} />{c}</li>
-            ))}
+            <li><i className={backend} />FastAPI control plane</li>
+            <li><i className="unknown" />Artifact scanner · AWS worker required</li>
+            <li><i className="unknown" />Durable state · persistence pending</li>
           </ul>
+          <p className="kv-status-note">Reachability only — this does not imply scanner readiness or production enforcement health.</p>
         </section>
 
         {/* QUICK SCENARIOS */}

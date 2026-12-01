@@ -2,7 +2,10 @@
 
 **Zero-Trust Runtime Security for Autonomous Systems**
 
-🔗 **Deployments:**\n- **Vercel preview (PR #4):** https://kavach-git-feat-shield-detection-operator-ui-shreyad.vercel.app\n- **AWS production (CloudFront):** https://d29nfc5b7f05b1.cloudfront.net\n\nSee [the hybrid deployment guide](docs/HYBRID_DEPLOYMENT.md) for routing, secrets, provider fallback, and release details.
+**Deployment:** Vercel hosts the frontend and same-origin API proxy. Render is the target host for the Node BFF and FastAPI control plane. See [Render + Vercel deployment](docs/RENDER_DEPLOYMENT.md) for the current deployment plan, environment variables, and production-readiness gates.
+
+The previous AWS CloudFront deployment is retained as a legacy environment and is not assumed to be healthy. The Render integration does not yet replace the AWS-backed isolated scanner pipeline.
+
 
 Kavach is a security platform that enforces zero-trust principles on multi-agent AI environments. It was built in response to real-world attacks like the HuggingFace breach, where AI agents discovered vulnerabilities in an artifact registry and created hidden channels to exfiltrate credentials.
 

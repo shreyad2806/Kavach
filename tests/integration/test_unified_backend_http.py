@@ -56,8 +56,9 @@ def _start_and_wait(client, workflow_id, timeout=30.0):
 
 
 @pytest.fixture(autouse=True)
-def fresh_state():
-    """Each test gets a clean shared runtime and supervisor, restored after."""
+def fresh_state(monkeypatch):
+    """Each test uses explicit service credentials and a clean shared runtime."""
+    monkeypatch.setenv("API_KEY", "test-key")
     reset_shield_runtime()
     reset_supervisor()
     yield
@@ -67,7 +68,7 @@ def fresh_state():
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    return TestClient(app, headers={"x-api-key": "test-key"})
 
 
 # ---------------------------------------------------------------------------

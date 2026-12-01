@@ -181,6 +181,10 @@
 .kv-status li{display:flex;align-items:center;gap:16px;padding:4px 0 4px 2px;font-size:14px;color:#e4ecff;border-bottom:1px solid #ffffff0b}
 .kv-status li:last-child{border:0}
 .kv-status li i{width:13px;height:13px;border-radius:50%;background:var(--kv-green);box-shadow:0 0 9px var(--kv-green);flex-shrink:0}
+.kv-status li i.unknown{background:#71839c;box-shadow:none}
+.kv-status li i.offline{background:#ff6b75;box-shadow:0 0 9px #ff6b75}
+.kv-status li i.checking{background:#8da5c2;box-shadow:none}
+.kv-status-note{margin:9px 0 0;color:#8299b4;font-size:10px;line-height:1.45}
 
 /* quick scenarios */
 .kv-quick{padding:12px 22px 14px}

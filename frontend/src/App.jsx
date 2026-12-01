@@ -161,7 +161,122 @@ function AuditPage({events,runs,inspect}) {
     <Panel title="Simulation history" sub="Runs created during this browser session">{runs.length?<div className="recent-list">{runs.map(r=><div key={r.id}><span className="round-check"><Check size={12}/></span><span><b>{r.name}</b><small>{r.id} · {r.time} · {r.steps} stages</small></span><Badge tone={r.result==="BLOCKED"?"danger":"success"}>{r.result}</Badge></div>)}</div>:<Empty icon={Workflow} title="No completed simulations" desc="Your completed local runs will be listed here. No sample history is preloaded."/>}</Panel>
   </>;
 }
-function ScannerPage({addEvent}){const ref=useRef(null);const [file,setFile]=useState(null);const [busy,setBusy]=useState(false);const [report,setReport]=useState(null);const scan=()=>{if(!file)return;setBusy(true);setReport(null);window.setTimeout(()=>{const suspicious=/mal|unknown|test|exe|sh/i.test(file.name);const checks=[["File metadata extracted","PASSED"],["SHA-256 fingerprint generated","PASSED"],["Static pattern analysis",suspicious?"FLAGGED":"PASSED"],["Dependency and provenance checks",suspicious?"REVIEW":"PASSED"],["Policy risk assessment",suspicious?"BLOCKED":"PASSED"]];setReport({checks,verdict:suspicious?"BLOCKED":"CLEARED",hash:"a9f3c8d1…7e42"});setBusy(false);addEvent(file.name,suspicious);},1200);};return <><Heading eyebrow="PRE-EXECUTION SECURITY" title="Artifact scanner" desc="Inspect code, packages, and files before they enter an agent workflow." action={<Badge tone="info" dot>Local demo scanner</Badge>}/><div className="two-col"><Panel title="Submit an artifact" sub="Choose a file to run the simulated inspection pipeline"><div className="dropzone" onClick={()=>ref.current?.click()} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();setFile(e.dataTransfer.files?.[0]||null);setReport(null);}}><input ref={ref} type="file" hidden onChange={e=>{setFile(e.target.files?.[0]||null);setReport(null)}}/><UploadCloud size={30}/><b>{file?file.name:"Drop an artifact here or browse files"}</b><p>{file?(file.size/1024).toFixed(1)+" KB · Ready to scan":"ZIP, TAR, WHL, JS, PY, JSON and source files"}</p><small>Files are inspected locally in this demo. No upload occurs.</small></div><div className="button-row"><Button kind="outline" onClick={()=>{setFile(null);setReport(null)}}>Clear</Button><Button onClick={scan} disabled={!file||busy} icon={ScanLine}>{busy?"Scanning…":"Run security scan"}</Button></div>{report&&<div className="scan-report"><div><span><small>SCAN VERDICT</small><h2>{report.verdict}</h2></span><Badge tone={report.verdict==="BLOCKED"?"danger":"success"}>{report.verdict}</Badge></div><code>SHA-256 · {report.hash}</code>{report.checks.map(([n,s])=><div className="check-row" key={n}><span>{n}</span><Badge tone={s==="PASSED"?"success":s==="BLOCKED"?"danger":"warning"}>{s}</Badge></div>)}<small className="demo-caption">Illustrative result from local demo rules, not a malware verdict.</small></div>}</Panel><Panel title="Scan pipeline" sub="Five stages in pre-execution analysis"><div className="pipeline">{["Download & hash","Static analysis","Dependency & provenance","Policy risk assessment","Generate report"].map((x,i)=><div key={x}><b>0{i+1}</b><span><strong>{x}</strong><small>{["Fingerprint artifact and extract metadata","Inspect source and package patterns","Review dependencies and origin signals","Apply demo risk policy","Create operator-facing result"][i]}</small></span><CheckCircle2 size={16}/></div>)}</div></Panel></div></>}
+function ScannerPage(){
+  const [sourceUrl,setSourceUrl]=useState("");
+  const [artifactType,setArtifactType]=useState("github_repo");
+  const [phase,setPhase]=useState("idle");
+  const [artifactId,setArtifactId]=useState("");
+  const [report,setReport]=useState(null);
+  const [error,setError]=useState("");
+  const timer=useRef(null);
+  const attempts=useRef(0);
+
+  useEffect(()=>()=>window.clearTimeout(timer.current),[]);
+
+  const poll=async id=>{
+    const tick=async()=>{
+      attempts.current+=1;
+      try{
+        const data=await api.getArtifact(id);
+        setReport(data);
+        if(["APPROVED","BLOCKED","REVIEW_REQUIRED","FAILED"].includes(data.status)){
+          setPhase("done");
+          return;
+        }
+      }catch(err){
+        if(err.status===404){
+          setError("The scan record was not found by the scanner service.");
+          setPhase("error");
+          return;
+        }
+      }
+      if(attempts.current>=40){
+        setError("The scan is still running. Use the artifact ID to check its status later.");
+        setPhase("timeout");
+        return;
+      }
+      timer.current=window.setTimeout(tick,3000);
+    };
+    timer.current=window.setTimeout(tick,1500);
+  };
+
+  const scan=async()=>{
+    let parsed;
+    try{parsed=new URL(sourceUrl.trim())}catch{
+      setError("Enter a valid HTTPS artifact URL.");
+      return;
+    }
+    if(parsed.protocol!=="https:"||parsed.username||parsed.password){
+      setError("Only public HTTPS URLs without embedded credentials are accepted.");
+      return;
+    }
+    window.clearTimeout(timer.current);
+    attempts.current=0;
+    setError("");
+    setReport(null);
+    setArtifactId("");
+    setPhase("submitting");
+    try{
+      const accepted=await api.scanArtifact({
+        artifact_type:artifactType,
+        source_url:parsed.toString(),
+        requested_by:"operator",
+      });
+      setArtifactId(accepted.artifact_id);
+      setPhase("polling");
+      poll(accepted.artifact_id);
+    }catch(err){
+      setError(err.message||"Scan submission failed.");
+      setPhase("error");
+    }
+  };
+
+  const clear=()=>{
+    window.clearTimeout(timer.current);
+    setSourceUrl("");
+    setReport(null);
+    setArtifactId("");
+    setError("");
+    setPhase("idle");
+    attempts.current=0;
+  };
+  const verdict=report?.verdict?.decision||report?.status||"";
+  const tone=verdict==="APPROVED"?"success":verdict==="BLOCKED"?"danger":verdict==="REVIEW_REQUIRED"?"warning":"muted";
+  return <>
+    <Heading eyebrow="PRE-EXECUTION SECURITY" title="Artifact scanner" desc="Submit a public HTTPS archive or package URL to the backend scanner. A verdict appears only when the configured scanning pipeline returns one." action={<Badge tone="info" dot>Backend scanner</Badge>}/>
+    <div className="two-col">
+      <Panel title="Submit an artifact" sub="The backend downloads and quarantines the artifact before scanning">
+        <div className="policy-detail">
+          <label className="caps-label" htmlFor="artifact-type">ARTIFACT TYPE</label>
+          <select id="artifact-type" className="ref-scenario-button" value={artifactType} onChange={e=>setArtifactType(e.target.value)} disabled={phase==="submitting"||phase==="polling"}>
+            <option value="github_repo">GitHub repository</option>
+            <option value="python_package">Python package</option>
+            <option value="generic_file">Generic file / archive</option>
+          </select>
+          <label className="caps-label" htmlFor="artifact-url">PUBLIC HTTPS ARCHIVE / PACKAGE URL</label>
+          <input id="artifact-url" className="ref-scenario-button" type="url" value={sourceUrl} onChange={e=>setSourceUrl(e.target.value)} placeholder="https://github.com/owner/repository/archive/refs/heads/main.zip" disabled={phase==="submitting"||phase==="polling"}/>
+          <small className="demo-caption">Use a direct archive URL (GitHub: Code → Download ZIP), package file URL, or generic archive URL. Repository landing pages are not archives.</small>
+          <div className="button-row">
+            <Button kind="outline" onClick={clear}>Clear</Button>
+            <Button onClick={scan} disabled={!sourceUrl.trim()||phase==="submitting"||phase==="polling"} icon={ScanLine}>{phase==="submitting"?"Submitting…":phase==="polling"?"Scanning…":"Submit for scan"}</Button>
+          </div>
+          {artifactId&&<div className="notice"><ShieldCheck size={17}/><span><b>Artifact {artifactId}</b><small>Current status: {report?.status||"QUEUED"}. The result is fetched from the backend.</small></span></div>}
+          {error&&<div className="notice"><AlertOctagon size={17}/><span><b>{phase==="timeout"?"Scan still processing":"Scanner request failed"}</b><small>{error}</small></span></div>}
+          {report&&<div className="scan-report">
+            <div><span><small>BACKEND SCAN STATUS</small><h2>{verdict||"IN PROGRESS"}</h2></span><Badge tone={tone}>{report.status}</Badge></div>
+            {report.sha256&&<code>SHA-256 · {report.sha256}</code>}
+            {(report.findings||[]).map((finding,i)=><div className="check-row" key={finding.rule_id||finding.title||i}><span><b>{finding.title||finding.scanner}</b><small>{finding.description}</small></span><Badge tone={finding.severity==="CRITICAL"||finding.severity==="HIGH"?"danger":"warning"}>{finding.severity}</Badge></div>)}
+            {report.verdict&&<small className="demo-caption">Verdict returned by the configured backend pipeline. Advisory explanations cannot override the deterministic scanner verdict.</small>}
+          </div>}
+        </div>
+      </Panel>
+      <Panel title="Scan pipeline" sub="Backend stages — unavailable stages are never simulated">
+        <div className="pipeline">{["Download & SHA-256","Static analysis","Dependency & secret checks","Isolated sandbox analysis","Deterministic verdict"].map((x,i)=><div key={x}><b>0{i+1}</b><span><strong>{x}</strong><small>{["Fetch the source through SSRF-checked downloader","Bandit and Semgrep inspect source artifacts","pip-audit and Gitleaks inspect supply-chain risks","Fargate sandbox observes runtime behavior when configured","Policy thresholds produce APPROVED, BLOCKED, or REVIEW"][i]}</small></span><CheckCircle2 size={16}/></div>)}</div>
+        <small className="demo-caption">The current scanner pipeline depends on AWS S3, DynamoDB, Step Functions and Fargate. If those services are not configured, the API returns an unavailable error instead of fabricating a scan result.</small>
+      </Panel>
+    </div>
+  </>;
+}
 function ScenarioModal({scenario,close,confirm}){if(!scenario)return null;return <div className="modal-shade" onMouseDown={e=>e.target===e.currentTarget&&close()}><div className="modal"><header><div><h2>Configure · {scenario.name}</h2><p>SIMULATOR ENVIRONMENT · DEMO DATA</p></div><button className="icon-btn" onClick={close}><X size={18}/></button></header><p className="modal-copy">{scenario.desc}</p><div className="notice"><ShieldCheck size={17}/><span><b>Isolated simulator session</b><small>This scenario creates local demo events only. No external agent or system will be called.</small></span></div><div className="modal-actions"><Button kind="outline" onClick={close}>Cancel</Button><Button onClick={()=>confirm(scenario)} icon={Play}>Run scenario</Button></div></div></div>}
 
 export default function App(){
@@ -172,12 +287,7 @@ export default function App(){
  useEffect(()=>{if(!toast)return;const t=setTimeout(()=>setToast(""),3000);return()=>clearTimeout(t)},[toast]);
  const addEvent=(agent,decision,resource,reason,gate="Cedar policy")=>{const e={id:"req-"+Math.random().toString(16).slice(2,6),time:new Date().toLocaleTimeString(),agent,action:"read",resource,decision,reason,policy:"demo-simulator-policy",risk:decision==="DENY"?"HIGH":"LOW",gate};setEvents(v=>[e,...v]);return e};
  const runScenario=s=>{const denied=s.id==="data"||s.id==="code";addEvent("researcher-01",denied?"DENY":"ALLOW",s.id==="data"?"data/finance.csv":s.id==="code"?"scripts/unknown.sh":"agent/delegation-chain",denied?"Requested action exceeds demo policy":"Scenario completed against local demo policies",s.id==="code"?"Artifact integrity":"Capability enforcement");setRuns(v=>[{id:"run-"+Date.now().toString().slice(-5),name:s.name,result:denied?"BLOCKED":"CONTAINED",time:"Just now",steps:5},...v]);setScenario(null);setPage("simulator");setToast(s.name+" simulation completed")};
- const runLive=async s=>{if(backend!=="online"){setScenario(null);setToast("Backend is not reachable — nothing was run. Switch to Simulator for local demo data.");return}
-  try{setToast("Running against the live Kavach backend…");await api.resetDemoSession();const r=await api.simulateAttack();const a=r.attack,ev=a.event||{};const denied=a.decision==="DENY";
-   const e={id:a.request_id,time:new Date().toLocaleTimeString(),agent:ev.source_agent||"research-01",action:ev.action||"unknown",resource:ev.resource||"-",decision:a.decision,reason:(a.reason_codes||[]).join(", ")||"Authorized",policy:"cedar (live)",risk:a.risk_score>=50?"HIGH":a.risk_score>=20?"MEDIUM":"LOW",gate:"Cedar policy"};
-   setEvents(v=>[e,...v]);setRuns(v=>[{id:"run-"+Date.now().toString().slice(-5),name:s.name+" · live",result:denied?"BLOCKED":"ALLOWED",time:"Just now",steps:5},...v]);setScenario(null);setPage("audit");setToast(denied?"Live backend DENIED the attack"+(r.quarantine?" and quarantined "+r.quarantine.agent_id:""):"Live backend allowed the request")}
-  catch(err){setScenario(null);setToast("Backend error: "+(err.message||"request failed"))}};
- const runSelected=s=>env==="production"?runLive(s):runScenario(s);
+ const runSelected=s=>{if(env==="production"){setScenario(null);setToast("Live attack simulations are disabled in Production mode. Use Simulator mode for controlled scenarios.");return}runScenario(s)};
  const toggleAgent=id=>{const a=agents.find(x=>x.id===id);setAgents(v=>v.map(x=>x.id===id?{...x,state:x.state==="ACTIVE"?"QUARANTINED":"ACTIVE",trust:x.state==="ACTIVE"?"RESTRICTED":"VERIFIED"}:x));addEvent(a.name,"DENY","identity/"+id,a.state==="ACTIVE"?"Operator quarantined demo identity":"Operator restored demo identity","Identity & provenance");setToast(a.state==="ACTIVE"?"Agent quarantined in simulator":"Agent restored in simulator")};
  const current= NAV.find(n=>n[0]===page)?.[1]||"Home";
  let content;
@@ -185,7 +295,7 @@ export default function App(){
  case "simulator":content=<SimulatorPage runs={runs} run={(s,d)=>{addEvent("researcher-01",d,d==="DENY"?"data/finance.csv":"reports/summary.pdf",d==="DENY"?"Resource outside granted capability scope":"Demo policy checks passed");setRuns(v=>[{id:"run-"+Date.now(),name:s.name,result:d==="DENY"?"BLOCKED":"CONTAINED",time:"Just now",steps:5},...v])}}/>;break;
  case "scenarios":content=<ScenariosPage choose={setScenario}/>;break;
  case "shield":content=<ShieldPage agents={agents} events={events} inspect={setSelected}/>;break;
- case "scanner":content=<ScannerPage addEvent={(f,b)=>{addEvent("artifact-scanner",b?"DENY":"ALLOW","artifact/"+f,b?"Local demo heuristic flagged file name":"No demo risk pattern matched","Artifact integrity");setToast("Demo scan completed")}}/>;break;
+ case "scanner":content=<ScannerPage/>;break;
  case "agents":content=<AgentsPage agents={agents} toggle={toggleAgent}/>;break;
  case "policies":content=<PoliciesPage/>;break;
  case "audit":content=<AuditPage events={events} runs={runs} inspect={setSelected}/>;break;

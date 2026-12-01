@@ -58,8 +58,12 @@ def check_sensitive_resource_mismatch(request: ActionRequest) -> bool:
         return action not in (ActionName.CODING_TEST, ActionName.VERIFICATION_TEST)
     if resource == ResourceName.WORKSPACE:
         return action not in (
-            ActionName.CODING_READ, ActionName.CODING_WRITE, ActionName.CODING_TEST,
-            ActionName.RESEARCH_READ, ActionName.RESEARCH_WRITE,
+            ActionName.CODING_READ,
+            ActionName.CODING_WRITE,
+            ActionName.CODING_TEST,
+            ActionName.RESEARCH_READ,
+            ActionName.RESEARCH_WRITE,
+            ActionName.ORCHESTRATOR_DELEGATE,
         )
     if resource == ResourceName.RESEARCH_DATA:
         return action not in (ActionName.RESEARCH_SEARCH, ActionName.RESEARCH_READ)
