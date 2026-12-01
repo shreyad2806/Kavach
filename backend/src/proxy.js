@@ -33,7 +33,10 @@ function buildQuery(query = {}) {
 }
 
 export async function proxyTo(path, req, res, { timeoutMs: overrideMs } = {}) {
-  const base = process.env.PYTHON_API_URL;
+  let base = process.env.PYTHON_API_URL;
+  // Render's private-network reference yields a bare "host:port"; accept it.
+  if (base && !/^https?:\/\//i.test(base)) base = `http://${base}`;
+  if (base) base = base.replace(/\/+$/, "");
   if (!base) {
     return res
       .status(500)

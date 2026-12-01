@@ -21,13 +21,6 @@ export const NAV_GROUPS = [
       { id: "audit", label: "Audit & Traces", icon: ShieldCheck },
     ],
   },
-  {
-    label: "MANAGEMENT",
-    items: [
-      { id: "agents", label: "Agents", icon: Bot },
-      { id: "policies", label: "Policies (Cedar)", icon: Layers },
-    ],
-  },
 ];
 
 export const PAGE_TITLES = {

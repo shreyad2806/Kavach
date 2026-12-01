@@ -4,7 +4,7 @@ import {
 } from "lucide-react";
 import { NAV_GROUPS, PAGE_TITLES } from "./data.js";
 
-export function Sidebar({ page, onNavigate, expanded, onToggle }) {
+export function Sidebar({ backend = "offline", page, onNavigate, expanded, onToggle }) {
   return (
     <aside className={"kv-side" + (expanded ? "" : " is-collapsed")}>
       <div className="kv-brand">
@@ -21,13 +21,11 @@ export function Sidebar({ page, onNavigate, expanded, onToggle }) {
       </div>
 
       <nav className="kv-nav" aria-label="Primary">
-        {NAV_GROUPS.map((group, gi) => (
+        {NAV_GROUPS.map((group) => (
           <div className="kv-nav-group" key={group.label}>
             {expanded && <small>{group.label}</small>}
             {group.items.map(({ id, label, icon: Icon }) => {
-              // The MANAGEMENT shortcuts duplicate WORKSPACE targets; only the first
-              // occurrence shows the active highlight so there is never a double-lit row.
-              const active = page === id && gi === 0;
+              const active = page === id;
               return (
                 <button
                   key={group.label + id}
@@ -47,11 +45,11 @@ export function Sidebar({ page, onNavigate, expanded, onToggle }) {
 
       {expanded && (
         <div className="kv-side-foot">
-          <div className="kv-local">
+          <div className={"kv-local " + backend}>
             <i />
             <span>
-              <b>Local simulator</b>
-              <small>Demo environment · Offline</small>
+              <b>{backend === "online" ? "Kavach backend" : "Local simulator"}</b>
+              <small>{backend === "online" ? "Live · connected" : backend === "checking" ? "Checking backend…" : "Demo environment · Offline"}</small>
             </span>
           </div>
         </div>

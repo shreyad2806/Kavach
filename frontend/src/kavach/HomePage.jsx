@@ -13,7 +13,7 @@ const CAPS = [
   { icon: BarChart3, a: "Analyze", b: "Results" },
 ];
 
-export default function HomePage({ runs, navigate, onRun }) {
+export default function HomePage({ runs, navigate, onRun, backend = "offline", env = "simulator" }) {
   const [selected, setSelected] = useState(SCENARIOS[0].id);
   const [open, setOpen] = useState(false);
   const [how, setHow] = useState(false);
@@ -111,7 +111,7 @@ export default function HomePage({ runs, navigate, onRun }) {
               )}
             </div>
             <button className="kv-run" onClick={() => onRun(current)}>
-              <Play size={18} fill="currentColor" /> Run Simulation
+              <Play size={18} fill="currentColor" /> {env === "production" ? "Run Live Simulation" : "Run Simulation"}
             </button>
           </div>
         </section>
@@ -121,11 +121,11 @@ export default function HomePage({ runs, navigate, onRun }) {
           <header>
             <Layers size={26} strokeWidth={1.6} />
             <h3>System Status</h3>
-            <em className="kv-ok">Operational</em>
+            <em className={"kv-ok " + backend}>{backend === "online" ? "Operational" : backend === "checking" ? "Checking…" : "Demo mode"}</em>
           </header>
           <ul>
             {SYSTEM_COMPONENTS.map((c) => (
-              <li key={c}><i />{c}</li>
+              <li key={c}><i className={backend} />{c}</li>
             ))}
           </ul>
         </section>
