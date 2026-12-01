@@ -95,7 +95,6 @@ def test_stop_request_is_visible_across_supervisors(postgres_store):
     supervisor_a = WorkflowSupervisor(repository=repository_a)
     workflow_id = supervisor_a.create_workflow(f"stop-signal-{uuid.uuid4().hex}")
 
-    supervisor_b = WorkflowSupervisor(repository=WorkflowRepository(postgres_store))
     entered = threading.Event()
     release = threading.Event()
 
@@ -109,6 +108,8 @@ def test_stop_request_is_visible_across_supervisors(postgres_store):
     supervisor_a.start_workflow_async(workflow_id)
     assert entered.wait(timeout=10)
 
+    # Construct the second process view after the durable RUNNING transition.
+    supervisor_b = WorkflowSupervisor(repository=WorkflowRepository(postgres_store))
     supervisor_b.stop_workflow(workflow_id)
     assert repository_a.stop_requested(workflow_id) is True
     release.set()
