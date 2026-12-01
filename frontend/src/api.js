@@ -54,13 +54,11 @@ async function request(path, options = {}) {
 
 export const api = {
   getHealth: () => request("/health"),
-  resetDemoSession: () => request("/workflows/demo/reset", { method: "POST", body: JSON.stringify({}) }),
   createWorkflow: (task) => request("/workflows", { method: "POST", body: JSON.stringify({ task }) }),
   startWorkflow: (id) => request("/workflows/" + segment(id) + "/start", { method: "POST", body: JSON.stringify({}) }),
   stopWorkflow: (id) => request("/workflows/" + segment(id) + "/stop", { method: "POST", body: JSON.stringify({}) }),
   getWorkflow: (id) => request("/workflows/" + segment(id)),
   getWorkflowEvents: (id) => request("/workflows/" + segment(id) + "/events"),
-  simulateAttack: () => request("/workflows/simulation/attack", { method: "POST", body: JSON.stringify({}) }),
   getAgents: () => request("/agents"),
   getAgent: (id) => request("/agents/" + segment(id)),
   isolateAgent: (id) => request("/agents/" + segment(id) + "/isolate", { method: "POST" }),
