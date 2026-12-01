@@ -7,9 +7,7 @@ run concurrently without processing the same live lease.
 from __future__ import annotations
 
 import json
-import math
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
 
@@ -96,23 +94,20 @@ class PostgresOutbox:
                 """UPDATE kavach_job_outbox
                    SET status=CASE WHEN attempts >= %s THEN 'DEAD' ELSE 'FAILED' END,
                        available_at=CASE WHEN attempts >= %s THEN available_at
-                           ELSE now() + (%s * interval '1 second') END,
+                           ELSE now() + (
+                               LEAST(%s, %s * power(2, GREATEST(attempts - 1, 0)))
+                               * interval '1 second'
+                           ) END,
                        locked_at=NULL, locked_by=NULL, last_error=%s,
                        updated_at=now()
                    WHERE job_id=%s AND status='PROCESSING' AND locked_by=%s
                    RETURNING job_id""",
-                (self.max_attempts, self.max_attempts,
-                 self._backoff_seconds(job_id), error[:4000], job_id, worker_id),
+                (self.max_attempts, self.max_attempts, self.max_backoff_seconds,
+                 self.base_backoff_seconds, error[:4000], job_id, worker_id),
             )
             changed = cur.fetchone() is not None
             conn.commit()
         return changed
-
-    def _backoff_seconds(self, _job_id: str) -> int:
-        # attempts are incremented at claim time; the SQL update uses a bounded
-        # base delay here. A future worker may provide jitter without changing
-        # the persistence contract.
-        return min(self.base_backoff_seconds, self.max_backoff_seconds)
 
     def _finish(self, sql: str, params: tuple) -> bool:
         with self.store.connection() as conn, conn.cursor() as cur:
