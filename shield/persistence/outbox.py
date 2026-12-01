@@ -48,6 +48,17 @@ class PostgresOutbox:
         if not worker_id.strip() or limit < 1:
             raise ValueError("worker_id and positive limit are required")
         with self.store.connection() as conn, conn.cursor() as cur:
+            # A worker may die while holding its final permitted attempt. Do
+            # not leave that expired lease permanently stuck in PROCESSING.
+            cur.execute(
+                """UPDATE kavach_job_outbox
+                   SET status='DEAD', locked_at=NULL, locked_by=NULL,
+                       last_error=COALESCE(last_error, 'worker lease expired at retry limit'),
+                       updated_at=now()
+                   WHERE status='PROCESSING' AND attempts >= %s
+                     AND locked_at < now() - (%s * interval '1 second')""",
+                (self.max_attempts, self.lease_seconds),
+            )
             cur.execute(
                 """WITH candidates AS (
                        SELECT job_id
