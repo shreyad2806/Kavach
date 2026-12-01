@@ -251,8 +251,9 @@ class WorkflowNotFoundError(KeyError):
 class WorkflowSupervisor:
     """Registry and lifecycle driver for supervised P1 workflows.
 
-    Process-local and in-memory by design (no database persistence yet).
-    The workflow_id is the correlation identifier for all supervisor
+    Lifecycle state is in-memory for local development and backed by the
+    injected repository when PostgreSQL is configured. The workflow_id is the
+    correlation identifier for all supervisor
     lifecycle events.
     """
 
@@ -441,10 +442,11 @@ class WorkflowSupervisor:
 
     def reset(self) -> None:
         """
-        Forget every workflow. Used ONLY to start a fresh demo session.
+        Clear the process-local workflow view for a fresh demo session.
 
-        This clears workflow lifecycle state and nothing else: agent identity
-        and security state remain owned by Shield and are untouched here.
+        Durable workflow rows and lifecycle events are retained for audit and
+        restart recovery. Agent identity and security state remain owned by
+        Shield and are untouched here.
         """
         self._workflows.clear()
         self._stop_checks.clear()
@@ -776,9 +778,9 @@ class WorkflowSupervisor:
         if phase is not None and phase.agent == agent and phase.completed_at is None:
             phase.status = WorkflowStatus.COMPLETED
             phase.completed_at = datetime.now(timezone.utc)
+        workflow.current_agent = None
         logger.info("phase completed", extra={"workflow_id": workflow.workflow_id, "agent": agent})
         self._record_event(workflow, WorkflowEventType.PHASE_COMPLETED, agent=agent)
-        workflow.current_agent = None
 
     def _make_stop_check(self, workflow_id: str) -> Callable[[], bool]:
         def check() -> bool:
