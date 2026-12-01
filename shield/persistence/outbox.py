@@ -89,6 +89,30 @@ class PostgresOutbox:
             for row in rows
         ]
 
+    def extend_lease(self, job_id: str, worker_id: str) -> bool:
+        """Extend a live worker lease; return False if ownership was lost."""
+        with self.store.connection() as conn, conn.cursor() as cur:
+            cur.execute(
+                """UPDATE kavach_job_outbox
+                   SET locked_at=now(), updated_at=now()
+                   WHERE job_id=%s AND status='PROCESSING' AND locked_by=%s
+                   RETURNING job_id""",
+                (job_id, worker_id),
+            )
+            changed = cur.fetchone() is not None
+            conn.commit()
+        return changed
+
+    def dead_letter(self, job_id: str, worker_id: str, error: str) -> bool:
+        """Permanently reject a leased job (e.g. an unregistered topic)."""
+        return self._finish(
+            """UPDATE kavach_job_outbox
+               SET status='DEAD', locked_at=NULL, locked_by=NULL,
+                   last_error=%s, updated_at=now()
+               WHERE job_id=%s AND status='PROCESSING' AND locked_by=%s""",
+            (error[:4000], job_id, worker_id),
+        )
+
     def acknowledge(self, job_id: str, worker_id: str) -> bool:
         return self._finish(
             """UPDATE kavach_job_outbox
