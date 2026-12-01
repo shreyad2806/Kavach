@@ -3,40 +3,94 @@
 ## Status
 
 The PostgreSQL v1 foundation from PR #9 is merged. PR #10 wires Shield
-identity, incidents, authorization-event writes, and workflow lifecycle state
-to PostgreSQL when `DATABASE_URL` is configured.
+identity, incidents, workflow lifecycle, and authorization-event delivery to
+PostgreSQL when `DATABASE_URL` is configured.
 
-This is still a staged integration, not a production-readiness claim:
+The independent outbox worker is implemented in
+`shield.persistence.worker`. It has an explicit topic allowlist, one-at-a-time
+leasing, lease renewal, bounded retry/dead-letter handling, graceful shutdown,
+and a built-in idempotent `security.event.persist` handler.
+
+This remains a staged integration, not a production-readiness claim:
 - Scanner artifact/finding/verdict metadata remains on the existing
   AWS/DynamoDB/S3 pipeline.
-- The outbox has durable enqueue/claim/ack/retry/dead-letter primitives, but
-  there is not yet a production dispatcher or domain handler registry.
-- Authorization-event persistence is best-effort and is not yet a guaranteed
-  audit-delivery mechanism.
-- Render PostgreSQL credentials must be validated against the deployed
-  database before the service can be promoted.
+- Authorization events are durably queued once the outbox INSERT commits.
+  The worker materializes them asynchronously into `security_events`.
+- Delivery is at-least-once. A handler may execute again if its side effect
+  commits but the worker crashes before acknowledgement. Every handler must
+  be idempotent.
+- The API and worker require valid credentials for the same managed PostgreSQL
+  database. Render credentials must be verified before promotion.
 
 ## Configuration
 
-Set `DATABASE_URL` on the FastAPI Render service to a managed PostgreSQL
-connection string. Use the provider's internal connection URL when the
-database and service share a private network. Do not expose this value to
-Vercel or any `VITE_*` browser variable.
+Set `DATABASE_URL` on both the FastAPI API service and the independent worker
+service to the same managed PostgreSQL connection string. Use the provider's
+internal connection URL when services share a private network. Do not expose
+this value to Vercel or any `VITE_*` browser variable.
 
 When `DATABASE_URL` is absent, local development may continue using the
 existing in-memory test implementation. When it is present but PostgreSQL is
-unreachable or migration fails, startup fails; the API must not silently fall
-back to memory.
+unreachable or migration fails, API/worker startup fails; neither process
+silently falls back to memory.
 
 The API exposes:
 - `GET /health`: process liveness only.
 - `GET /ready`: checks configured PostgreSQL connectivity and reports
   `persistence=postgres` or `persistence=ephemeral`.
 
-The current API startup path applies the checked-in idempotent v1 migration
-before accepting traffic. A future production rollout should move DDL to a
-controlled release step and give the runtime role only the required DML
-permissions.
+The API startup path applies the checked-in idempotent v1 migration before
+accepting traffic. A future production rollout should move DDL to a controlled
+release step and give runtime roles only the required DML permissions.
+
+## Running the worker
+
+Run a separate Render Background Worker (same repository root, Python 3.11)
+with:
+
+```bash
+pip install -r requirements-api.txt
+python -m shield.persistence.worker
+```
+
+Set the same `DATABASE_URL` as the API. Optional environment settings:
+
+| Variable | Default | Purpose |
+|---|---:|---|
+| `KAVACH_OUTBOX_BATCH_SIZE` | `10` | Maximum jobs processed per poll cycle |
+| `KAVACH_OUTBOX_POLL_INTERVAL_SECONDS` | `1` | Idle polling delay |
+| `KAVACH_OUTBOX_LEASE_SECONDS` | `300` | Lease duration and heartbeat window |
+| `KAVACH_OUTBOX_MAX_ATTEMPTS` | `8` | Attempts before dead-lettering |
+| `LOG_LEVEL` | `INFO` | Worker log level |
+
+The worker has no HTTP listener and should not be exposed publicly. SIGTERM
+and SIGINT stop new claims; an in-flight handler is allowed to settle before
+the process exits.
+
+## Topics and handler contract
+
+The registry is an explicit allowlist. It never imports a Python module or
+callable named by an outbox payload. Unknown topics are permanently
+dead-lettered rather than dynamically executed.
+
+Built-in topic:
+
+- `security.event.persist`: validates the authorization event contract and
+  inserts the event into `security_events` using
+  `ON CONFLICT (event_id) DO NOTHING`.
+
+Authorization telemetry enqueues this topic after writing its local audit
+sinks. Enqueue failures are logged and do not change an authorization verdict.
+Once enqueued, the outbox row is durable and retried until acknowledged or
+dead-lettered. Add new topics only with a reviewed handler and an explicit
+idempotency strategy.
+
+Workers claim with PostgreSQL `FOR UPDATE SKIP LOCKED`, increment attempts,
+and own the lease by `locked_by`. Long handlers renew `locked_at`; stale
+leases can be reclaimed. Acknowledgement, failure, and lease renewal are
+conditional on current worker ownership. Retry delay is bounded exponential
+backoff. Jobs at the retry limit become `DEAD`. Missing handlers are
+dead-lettered immediately.
 
 ## Schema ownership
 
@@ -45,12 +99,12 @@ permissions.
 - `security_events`: append-only authorization/security telemetry.
 - `workflows` and `workflow_events`: durable workflow lifecycle, phase
   snapshots, results, and trace.
-- `kavach_job_outbox`: transactional work queue/outbox. Workers claim jobs
-  using PostgreSQL `FOR UPDATE SKIP LOCKED`; processing must be idempotent.
+- `kavach_job_outbox`: durable work queue and dispatch state.
 
 Cedar remains the authorization authority. Database state is input to the
 existing deterministic pipeline; persistence must not change ALLOW/DENY logic.
 LLM output remains advisory and cannot grant capabilities or override DENY.
+The outbox worker does not run agent workflows or untrusted scanner artifacts.
 
 ## Workflow recovery semantics
 
@@ -74,25 +128,26 @@ retained when the demo session's process-local view is reset.
 
 1. Add and run real-PostgreSQL adapter tests for identity/quarantine updates,
    incident lifecycle, API readiness, and failure behavior.
-2. Implement an outbox dispatcher/handler registry in a separate worker
-   process, with idempotent handlers and verified crash/retry behavior. Never
-   run untrusted artifact execution in the API.
-3. Integrate scanner metadata only if it preserves the isolated AWS scanner
+2. Deploy the worker as a separate process with the same PostgreSQL database;
+   verify restart, stale-lease reclaim, dead-letter alerting, and handler
+   idempotency under a forced crash between side effect and acknowledgement.
+3. Add a monitored dead-letter operational workflow and retention policy.
+4. Integrate scanner metadata only if it preserves the isolated AWS scanner
    execution boundary; S3 quarantine and Fargate sandboxing must remain
    authoritative for artifact handling.
-4. Make security audit delivery durable and observable; restrict the
-   application DB role from UPDATE/DELETE on `security_events`.
-5. Verify Render's internal database URL and credentials, migration state,
-   readiness, and restart behavior on a non-production environment.
+5. Restrict the runtime DB roles and verify Render's internal database URL,
+   credentials, migration state, readiness, and restart behavior.
 6. Only then promote the Render services beyond integration use.
 
 ## Tests
 
 The Python CI job provisions an isolated PostgreSQL 16 service and sets
-`KAVACH_TEST_DATABASE_URL`. The workflow persistence integration tests cover
-supervisor recreation, concurrent start protection, stale-run recovery, and
-cross-process stop propagation. They can also be run locally by setting
-`KAVACH_TEST_DATABASE_URL` to an isolated test database.
+`KAVACH_TEST_DATABASE_URL`. Workflow integration tests cover supervisor
+recreation, concurrent starts, stale-run recovery, and cross-process stop
+propagation. Outbox tests cover disjoint concurrent claims, retry exhaustion,
+lease reclaim/ownership, unknown-topic dead-lettering, and idempotent audit
+materialization. Unit tests cover handler dispatch, failure settlement,
+heartbeat renewal, graceful shutdown, and telemetry enqueue.
 
 The baseline migration is idempotent and records schema version 1. No schema
 migration is introduced by PR #10.
