@@ -13,15 +13,18 @@ Environment variables:
   SANDBOX_RESULTS_TABLE — DynamoDB table to write the report to
 """
 
-import json
+import io
 import os
+import shutil
+import signal
+import stat
 import subprocess
+import tarfile
 import tempfile
 import time
-from dataclasses import dataclass
+import zipfile
 from datetime import datetime, timezone
-from enum import Enum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import boto3
 
@@ -78,48 +81,56 @@ def _detect_type(artifact_dir: Path) -> tuple[str, Path | None]:
 # Execution strategies
 # ---------------------------------------------------------------------------
 
-def _run_node(entrypoint: Path, tmpdir: str) -> tuple[str, int | None, bool, str | None]:
+def _run_traced(command: list[str], tmpdir: str, timeout: int, timeout_message: str):
+    """Run an artifact under strace with a minimal environment and process-group cleanup."""
+    safe_env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": tmpdir,
+        "TMPDIR": tmpdir,
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    process = None
     try:
-        result = subprocess.run(
-            ["strace", "-f", "-e", "trace=network,file,process", "-s", "200",
-             "node", str(entrypoint)],
-            capture_output=True, text=True, timeout=30, cwd=tmpdir,
+        process = subprocess.Popen(
+            ["strace", "-f", "-e", "trace=network,file,process", "-s", "200", *command],
+            cwd=tmpdir,
+            env=safe_env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            close_fds=True,
+            start_new_session=True,
         )
-        return result.stdout + "\n" + result.stderr, result.returncode, True, None
-    except subprocess.TimeoutExpired:
-        return "", None, True, "Node.js execution timed out after 30s"
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            stdout, stderr = process.communicate()
+            return stdout + "\n" + stderr, None, True, timeout_message
+        return stdout + "\n" + stderr, process.returncode, True, None
     except FileNotFoundError:
-        return "", None, False, "node not installed"
-    except Exception as e:
-        return "", None, False, str(e)
+        return "", None, False, "Required runtime or strace binary is not installed"
+    except Exception as exc:
+        return "", None, False, f"Sandbox execution failed: {type(exc).__name__}"
+
+
+def _run_node(entrypoint: Path, tmpdir: str) -> tuple[str, int | None, bool, str | None]:
+    return _run_traced(["node", str(entrypoint)], tmpdir, 30, "Node.js execution timed out after 30s")
 
 
 def _run_python(entrypoint: Path, tmpdir: str) -> tuple[str, int | None, bool, str | None]:
-    try:
-        result = subprocess.run(
-            ["strace", "-f", "-e", "trace=network,file,process", "-s", "200",
-             "python", str(entrypoint)],
-            capture_output=True, text=True, timeout=30, cwd=tmpdir,
-        )
-        return result.stdout + "\n" + result.stderr, result.returncode, True, None
-    except subprocess.TimeoutExpired:
-        return "", None, True, "Execution timed out after 30s"
-    except Exception as e:
-        return "", None, False, str(e)
+    return _run_traced(["python", str(entrypoint)], tmpdir, 30, "Python execution timed out after 30s")
 
 
 def _run_shell(entrypoint: Path, tmpdir: str) -> tuple[str, int | None, bool, str | None]:
-    try:
-        result = subprocess.run(
-            ["strace", "-f", "-e", "trace=network,file,process", "-s", "200",
-             "bash", str(entrypoint)],
-            capture_output=True, text=True, timeout=30, cwd=tmpdir,
-        )
-        return result.stdout + "\n" + result.stderr, result.returncode, True, None
-    except subprocess.TimeoutExpired:
-        return "", None, True, "Shell execution timed out after 30s"
-    except Exception as e:
-        return "", None, False, str(e)
+    return _run_traced(["bash", str(entrypoint)], tmpdir, 30, "Shell execution timed out after 30s")
 
 
 def _inspect_binary(binary_path: Path) -> tuple[str, int | None, bool, str | None]:
@@ -242,41 +253,90 @@ def main():
         })
 
 
-def _try_extract(local_file: Path, artifact_dir: Path) -> None:
-    """Try to extract the file as an archive in-place, with path traversal protection."""
-    import tarfile
-    import zipfile
-    import io
+MAX_ARCHIVE_MEMBERS = 2000
+MAX_EXTRACTED_BYTES = 200 * 1024 * 1024
 
+
+def _safe_archive_target(root: Path, member_name: str) -> Path | None:
+    """Resolve an archive path and reject absolute paths and traversal."""
+    normalized = member_name.replace("\\", "/")
+    relative = PurePosixPath(normalized)
+    if relative.is_absolute() or not relative.parts:
+        return None
+    if any(part in {".", ".."} for part in relative.parts):
+        return None
+    if relative.parts[0].endswith(":"):
+        return None
+    root_path = root.resolve()
+    target = (root_path / Path(*relative.parts)).resolve()
+    try:
+        target.relative_to(root_path)
+    except ValueError:
+        return None
+    return target
+
+
+def _try_extract(local_file: Path, artifact_dir: Path) -> None:
+    """Safely extract bounded tar/zip archives without links or path traversal."""
     data = local_file.read_bytes()
 
     try:
-        with tarfile.open(fileobj=io.BytesIO(data)) as tf:
-            safe_members = [
-                m for m in tf.getmembers()
-                if not m.name.startswith("/") and ".." not in m.name
-            ]
-            tf.extractall(path=str(artifact_dir), members=safe_members)
-        return
-    except Exception:
-        pass
-
-    try:
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            for member in zf.namelist():
-                if member.startswith("/") or ".." in member:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as archive:
+            members = archive.getmembers()
+            if len(members) > MAX_ARCHIVE_MEMBERS:
+                raise ValueError("Archive contains too many entries")
+            total_size = 0
+            for member in members:
+                target = _safe_archive_target(artifact_dir, member.name)
+                if target is None or member.issym() or member.islnk() or not (member.isfile() or member.isdir()):
                     continue
-                zf.extract(member, path=str(artifact_dir))
+                if member.isfile():
+                    total_size += member.size
+                    if member.size < 0 or total_size > MAX_EXTRACTED_BYTES:
+                        raise ValueError("Archive expands beyond the extraction limit")
+                if member.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                source = archive.extractfile(member)
+                if source is None:
+                    continue
+                with source, target.open("xb") as destination:
+                    shutil.copyfileobj(source, destination, length=1024 * 1024)
         return
-    except Exception:
+    except (tarfile.TarError, OSError, ValueError):
         pass
 
-    # Not an archive — rename to artifact.py if it looks like Python
     try:
-        text = data.decode("utf-8", errors="ignore")
-        if "import " in text or "def " in text or "class " in text:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            members = archive.infolist()
+            if len(members) > MAX_ARCHIVE_MEMBERS:
+                raise ValueError("Archive contains too many entries")
+            total_size = 0
+            for member in members:
+                target = _safe_archive_target(artifact_dir, member.filename)
+                mode = (member.external_attr >> 16) & 0o170000
+                if target is None or stat.S_ISLNK(mode):
+                    continue
+                if member.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                total_size += member.file_size
+                if member.file_size < 0 or total_size > MAX_EXTRACTED_BYTES:
+                    raise ValueError("Archive expands beyond the extraction limit")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(member) as source, target.open("xb") as destination:
+                    shutil.copyfileobj(source, destination, length=1024 * 1024)
+        return
+    except (zipfile.BadZipFile, OSError, ValueError, RuntimeError):
+        pass
+
+    # A single source file is treated as Python only when it looks like source.
+    try:
+        source_text = data.decode("utf-8")
+        if any(marker in source_text for marker in ("import ", "def ", "class ")):
             (artifact_dir / "artifact.py").write_bytes(data)
-    except Exception:
+    except UnicodeDecodeError:
         pass
 
 
