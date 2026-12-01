@@ -14,7 +14,7 @@ from api.routes.policies import router as policies_router
 from api.routes.workflows import router as workflows_router
 from sandbox.runtime.kavach_guard import configure_all_guards
 from shield.runtime.services import get_runtime
-from shield.persistence.postgres import get_postgres_store
+from shield.persistence.postgres import get_postgres_store, close_postgres_store
 
 log = get_logger("kavach.api")
 
