@@ -96,7 +96,7 @@ def _split_arguments(value: str) -> list[str]:
         if quote:
             if escaped:
                 escaped = False
-            elif char == "\\\\":
+            elif char == "\\":
                 escaped = True
             elif char == quote:
                 quote = None
