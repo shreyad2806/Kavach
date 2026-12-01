@@ -256,13 +256,20 @@ class WorkflowSupervisor:
     lifecycle events.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, repository=None) -> None:
+        self._repository = repository
         self._workflows: dict[str, Workflow] = {}
         # Cooperative stop: check-workflow callbacks consulted before each
-        # phase starts.  Fresh per workflow so state never leaks between runs.
+        # phase starts. Fresh per workflow so state never leaks between runs.
         self._stop_checks: dict[str, Callable[[], bool]] = {}
         # Background worker threads for asynchronous execution (HTTP control plane).
         self._threads: dict[str, threading.Thread] = {}
+        # Hydrate durable workflow snapshots after repository recovery has
+        # marked interrupted executions FAILED (never replay side effects).
+        if self._repository is not None:
+            for workflow in self._repository.list_all():
+                self._workflows[workflow.workflow_id] = workflow
+                self._stop_checks[workflow.workflow_id] = self._make_stop_check(workflow.workflow_id)
 
     # ------------------------------------------------------------------
     # Programmatic API
@@ -275,12 +282,11 @@ class WorkflowSupervisor:
 
         workflow_id = f"wf-{uuid.uuid4().hex[:12]}"
         workflow = Workflow(workflow_id=workflow_id, task=task)
-        self._workflows[workflow_id] = workflow
-        self._stop_checks[workflow_id] = self._make_stop_check(workflow_id)
-
         self._record_event(
             workflow, WorkflowEventType.WORKFLOW_CREATED, detail={"task": task}
         )
+        self._workflows[workflow_id] = workflow
+        self._stop_checks[workflow_id] = self._make_stop_check(workflow_id)
         logger.info("workflow created", extra={"workflow_id": workflow_id, "task": task})
         return workflow_id
 
@@ -330,7 +336,16 @@ class WorkflowSupervisor:
 
         workflow.status = WorkflowStatus.RUNNING
         workflow.started_at = datetime.now(timezone.utc)
-        self._record_event(workflow, WorkflowEventType.WORKFLOW_STARTED)
+        try:
+            self._record_event(
+                workflow,
+                WorkflowEventType.WORKFLOW_STARTED,
+                expected_status=WorkflowStatus.CREATED,
+            )
+        except Exception:
+            workflow.status = WorkflowStatus.CREATED
+            workflow.started_at = None
+            raise
         logger.info("workflow started", extra={"workflow_id": workflow_id, "task": workflow.task})
         return workflow
 
@@ -417,7 +432,11 @@ class WorkflowSupervisor:
         return self._get_or_raise(workflow_id)
 
     def list_workflows(self) -> list[Workflow]:
-        """Return all known workflows (read-only projection for dashboards)."""
+        """Return all known workflows, including durable history."""
+        if self._repository is not None:
+            workflows = self._repository.list_all()
+            self._workflows.update({item.workflow_id: item for item in workflows})
+            return workflows
         return list(self._workflows.values())
 
     def reset(self) -> None:
@@ -776,6 +795,11 @@ class WorkflowSupervisor:
 
     def _get_or_raise(self, workflow_id: str) -> Workflow:
         workflow = self._workflows.get(workflow_id)
+        if workflow is None and self._repository is not None:
+            workflow = self._repository.get(workflow_id)
+            if workflow is not None:
+                self._workflows[workflow_id] = workflow
+                self._stop_checks[workflow_id] = self._make_stop_check(workflow_id)
         if workflow is None:
             raise WorkflowNotFoundError(workflow_id)
         return workflow
@@ -786,6 +810,7 @@ class WorkflowSupervisor:
         event_type: WorkflowEventType,
         agent: str | None = None,
         detail: dict[str, Any] | None = None,
+        expected_status: WorkflowStatus | None = None,
     ) -> WorkflowEvent:
         event = WorkflowEvent(
             event_id=f"wev-{uuid.uuid4().hex[:12]}",
@@ -795,6 +820,15 @@ class WorkflowSupervisor:
             agent=agent,
             detail=detail or {},
         )
+        # Persist the state transition and its lifecycle event atomically.
+        # In-memory mode keeps the original behavior for local tests/dev.
+        if self._repository is not None:
+            if event_type == WorkflowEventType.WORKFLOW_CREATED:
+                self._repository.create(workflow, event)
+            else:
+                self._repository.save(
+                    workflow, event, expected_status=expected_status
+                )
         workflow.events.append(event)
         return event
 
