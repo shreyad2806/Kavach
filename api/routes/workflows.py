@@ -105,8 +105,8 @@ def reset_demo_session() -> dict:
     """Start a clean demo session.
 
     Releases every agent, forgets the current session's authorization events,
-    clears in-memory incidents and workflow lifecycle state, and leaves the
-    permanent audit log untouched.
+    clears in-memory incidents and the process-local workflow view, and leaves
+    durable workflow history and the permanent audit log untouched.
 
     This is a presentation control, not a security control: it can only ever
     move agents back to ACTIVE through the same enforcement service the
@@ -127,6 +127,7 @@ def reset_demo_session() -> dict:
         "workflows": 0,
         "incidents": 0,
         "events": 0,
+        "workflow_history": "retained",
     }
 
 
