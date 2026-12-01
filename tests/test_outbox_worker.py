@@ -5,6 +5,10 @@ import pytest
 
 from shield.persistence.outbox import OutboxJob
 from shield.persistence.worker import OutboxHandlerRegistry, OutboxWorker
+from shield.gateway.models import ActionName, AuthorizationDecision, ResourceName
+from shield.identity.models import AgentId
+from shield.telemetry.events import EventType, SecurityEvent, write_event
+from datetime import datetime, timezone
 
 
 class FakeOutbox:
@@ -131,3 +135,44 @@ def test_graceful_stop_does_not_claim_jobs_it_cannot_process():
     assert processed == ["job-1"]
     assert len(outbox.acked) == 1
     assert [job.job_id for job in outbox.jobs] == ["job-2"]
+
+
+
+def test_security_telemetry_enqueues_outbox_delivery(monkeypatch, tmp_path):
+    import shield.persistence.outbox as outbox_module
+    import shield.persistence.postgres as postgres_module
+
+    store = object()
+    captured = []
+
+    class RecordingOutbox:
+        def __init__(self, supplied_store):
+            assert supplied_store is store
+
+        def enqueue(self, topic, aggregate_id, payload):
+            captured.append((topic, aggregate_id, payload))
+            return "job-audit-1"
+
+    monkeypatch.setattr(postgres_module, "get_postgres_store", lambda: store)
+    monkeypatch.setattr(outbox_module, "PostgresOutbox", RecordingOutbox)
+
+    event = SecurityEvent(
+        event_id="evt-outbox-unit",
+        timestamp=datetime.now(timezone.utc),
+        event_type=EventType.AUTHORIZATION_DECISION,
+        source_agent=AgentId.RESEARCH_01,
+        target_agent=AgentId.RESEARCH_01,
+        request_id="req-outbox-unit",
+        task_id="task-outbox-unit",
+        action=ActionName.RESEARCH_SEARCH,
+        resource=ResourceName.RESEARCH_DATA,
+        policy_decision=AuthorizationDecision.ALLOW,
+    )
+    write_event(event, log_path=tmp_path / "audit.jsonl")
+
+    assert len(captured) == 1
+    topic, aggregate_id, payload = captured[0]
+    assert topic == "security.event.persist"
+    assert aggregate_id == event.event_id
+    assert payload["event_id"] == event.event_id
+    assert payload["policy_decision"] == "ALLOW"
