@@ -25,6 +25,8 @@ class PostgresOutbox:
                  base_backoff_seconds: int = 2, max_backoff_seconds: int = 900):
         if max_attempts < 1 or lease_seconds < 1:
             raise ValueError("max_attempts and lease_seconds must be positive")
+        if base_backoff_seconds < 0 or max_backoff_seconds < base_backoff_seconds:
+            raise ValueError("backoff values must be non-negative and max >= base")
         self.store = store
         self.max_attempts = max_attempts
         self.lease_seconds = lease_seconds
