@@ -14,6 +14,7 @@ from api.routes.policies import router as policies_router
 from api.routes.workflows import router as workflows_router
 from sandbox.runtime.kavach_guard import configure_all_guards
 from shield.runtime.services import get_runtime
+from shield.persistence.postgres import get_postgres_store
 
 log = get_logger("kavach.api")
 
@@ -22,6 +23,12 @@ app = FastAPI(title="Kavach API", version="1.0.0")
 
 @app.on_event("startup")
 async def _startup():
+    # If DATABASE_URL is configured, validate connectivity and apply the
+    # checked-in baseline migration before accepting control-plane traffic.
+    # A configured-but-unavailable database must never degrade to memory.
+    store = get_postgres_store()
+    if store is not None:
+        store.ping()
     configure_all_guards(get_runtime())
     log.info("Kavach API starting up")
 
