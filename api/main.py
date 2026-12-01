@@ -14,7 +14,7 @@ from api.routes.policies import router as policies_router
 from api.routes.workflows import router as workflows_router
 from sandbox.runtime.kavach_guard import configure_all_guards
 from shield.runtime.services import get_runtime
-from shield.persistence.postgres import get_postgres_store
+from shield.persistence.postgres import get_postgres_store, close_postgres_store
 
 log = get_logger("kavach.api")
 
@@ -35,13 +35,31 @@ async def _startup():
 
 @app.on_event("shutdown")
 async def _shutdown():
+    # Close the shared PostgreSQL pool cleanly during Render restarts/deploys.
+    close_postgres_store()
     log.info("Kavach API shutting down")
 
 
 @app.get("/health")
 async def health():
-    log.debug("health check")
+    """Liveness only: confirms the API process can answer requests."""
     return {"status": "ok"}
+
+
+@app.get("/ready")
+async def readiness():
+    """Readiness verifies configured durable storage before traffic is routed."""
+    store = get_postgres_store()
+    if store is not None:
+        try:
+            store.ping()
+        except Exception:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=503, detail="PostgreSQL is unavailable")
+    return {
+        "status": "ready",
+        "persistence": "postgres" if store is not None else "ephemeral",
+    }
 
 
 app.include_router(artifacts_router, prefix="/artifacts")

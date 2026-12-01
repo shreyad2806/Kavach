@@ -203,10 +203,11 @@ def write_event(
     """
     Emit exactly one SecurityEvent to the Kavach audit sinks.
 
-    Three sinks, all best-effort and independent of each other:
+    Four sinks, all best-effort and independent of each other:
       1. the append-only JSONL audit file (one complete JSON object per line)
       2. the current-session in-memory buffer (read APIs / dashboard)
-      3. the centralized ``kavach.audit`` structured logger
+      3. the PostgreSQL outbox (asynchronous durable audit delivery)
+      4. the centralized ``kavach.audit`` structured logger
 
     Telemetry is an audit side effect, never an authorization gate, so a
     failure in any sink is contained here and can never change a verdict.
@@ -229,6 +230,25 @@ def write_event(
         _record_session_event(payload)
     except Exception as exc:  # pragma: no cover - defensive
         logging.getLogger(__name__).warning("Failed to record session event: %s", exc)
+
+    # Durable audit delivery: first commit an outbox record, then let the
+    # independent worker materialize it into security_events. Enqueue remains
+    # best-effort so telemetry can never change an ALLOW/DENY decision.
+    try:
+        from shield.persistence.postgres import get_postgres_store
+        from shield.persistence.outbox import PostgresOutbox
+
+        store = get_postgres_store()
+        if store is not None:
+            PostgresOutbox(store).enqueue(
+                "security.event.persist",
+                event.event_id,
+                payload,
+            )
+    except Exception as exc:  # pragma: no cover - audit sink must not gate auth
+        logging.getLogger(__name__).error(
+            "Failed to enqueue security event %s: %s", event.event_id, exc
+        )
 
     level = (
         logging.WARNING

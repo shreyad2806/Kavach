@@ -17,6 +17,9 @@ Render FastAPI control plane
   ├── agent identity and quarantine
   ├── workflow supervisor
   └── scanner gateway (AWS-backed in the current implementation)
+
+Render Background Worker (separate process)
+  └── PostgreSQL outbox dispatcher (security event persistence)
 ```
 
 The Vercel function at `frontend/api/[...path].js` is a narrow allow-listed proxy. It must not expose the service key through a `VITE_*` variable. The browser uses the same-origin `/api` routes.
@@ -34,24 +37,40 @@ Do not set `VITE_API_KEY`, and do not place service credentials in frontend buil
 
 ## Render services
 
-The repository `render.yaml` defines two services:
+The repository `render.yaml` defines two web services:
 
 - `kavach-api`: Python 3.11 / FastAPI, root repository directory.
 - `kavach-bff`: Node 20 / Express, root directory `backend`.
+
+After provisioning managed PostgreSQL, create a separate Render Background
+Worker from the same repository (root directory, Python 3.11):
+
+- Build command: `pip install -r requirements-api.txt`
+- Start command: `python -m shield.persistence.worker`
+- Environment: the same `DATABASE_URL` as `kavach-api`.
+
+The worker has no HTTP port and must not be configured as a public web service.
+Do not deploy it before `DATABASE_URL` is configured. The current Blueprint
+does not provision a PostgreSQL database or this worker automatically.
 
 Deploy the Blueprint from the repository and verify both services have completed their first build. The API's generated `API_KEY` is passed to the BFF through Render's `fromService` reference. Copy that same value into Vercel's `KAVACH_API_KEY`.
 
 Set `FRONTEND_URL` on the BFF to the stable Vercel production origin. Multiple comma-separated origins are supported. The normal Vercel-to-Render path is server-to-server and does not depend on browser CORS.
 
 Health checks:
-- Render `/health`: process liveness.
+- Render API `/health`: process liveness.
+- Render API `/ready`: PostgreSQL readiness when `DATABASE_URL` is set.
 - Render BFF `/api/health`: end-to-end BFF-to-FastAPI reachability.
+
+The outbox worker is monitored through process health and structured logs:
+watch for repeated handler failures and `DEAD` outbox rows. It should run at
+least one instance whenever durable authorization-event delivery is enabled.
 
 ## Important production gates
 
 The existing repository is not yet safe to describe as fully production-ready merely because both HTTP processes start.
 
-1. **Durable security state:** Shield identity/quarantine state, workflow lifecycle, incidents and the current event buffer are currently process-local/in-memory. They are lost on restart and are not shared across multiple instances. Before real production use, move authoritative state to a durable database with transactions and concurrency control; use a durable queue for background workflows.
+1. **Durable security state:** Shield identity/quarantine state, workflow lifecycle and incidents use PostgreSQL when configured. Authorization events are queued in PostgreSQL and materialized asynchronously by the separate outbox worker. The current-session dashboard buffer remains process-local. Verify both API and worker use the same database and test worker restart/retry behavior before enabling live enforcement.
 2. **Scanner dependencies:** the current artifact gateway and dynamic sandbox still depend on AWS S3, DynamoDB, Step Functions, ECS/Fargate and a private VPC. Deploying FastAPI on Render does not replace those dependencies. Until a separately isolated scanner worker and its durable object/result stores are provisioned, scanner requests must return an explicit unavailable response. Never run untrusted artifacts inside the API web process.
 3. **Render plan:** the checked-in Blueprint uses the Free plan for initial deployment/testing. Free web services can spin down and are not an appropriate availability target for production security enforcement. Select an appropriate paid service plan and provision durable managed storage/queue resources before enabling live enforcement.
 4. **Service authentication:** both the BFF and FastAPI now fail closed if `API_KEY` is missing. Keep the same high-entropy secret in the Render service reference and Vercel environment. Rotate it if it is ever exposed.
@@ -63,7 +82,7 @@ The existing repository is not yet safe to describe as fully production-ready me
 1. Deploy the Render Blueprint as a non-production integration environment.
 2. Add the Vercel server-side environment variables and redeploy the Vercel frontend.
 3. Verify `/api/health`, authenticated read-only API routes, denied requests without a key, and rate-limit behavior.
-4. Verify workflow/identity state survives a service restart only after durable persistence has been implemented.
+4. Verify workflow/identity state survives an API restart and authorization events reach `security_events` through the worker; test retry/dead-letter behavior on a non-production database.
 5. Verify scanner submission is either backed by the isolated scanner pipeline or returns a clear unavailable response; do not infer a clean verdict from a failed scan.
 6. Enable the Production UI mode only after the persistence, scanner, audit, authentication and operational-readiness gates are satisfied.
 

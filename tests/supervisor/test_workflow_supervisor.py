@@ -219,6 +219,23 @@ def test_cooperative_stop_during_execution(p1_runtime, monkeypatch):
     assert workflow.current_agent is None
 
 
+def test_stop_requested_during_final_phase_settles_stopped(p1_runtime, monkeypatch):
+    supervisor = WorkflowSupervisor()
+    workflow_id = supervisor.create_workflow("stop at final phase")
+
+    def finishing_phase(workflow):
+        # Simulate a stop arriving during the final operation: there is no
+        # subsequent phase boundary to observe the request.
+        supervisor.stop_workflow(workflow_id)
+        return {}
+
+    monkeypatch.setattr(supervisor, "_execute", finishing_phase)
+    workflow = supervisor.start_workflow(workflow_id)
+
+    assert workflow.status == WorkflowStatus.STOPPED
+    assert workflow.events[-1].event_type.value == "WORKFLOW_STOPPED"
+
+
 # ============================================================================
 # F. workflow failure
 # ============================================================================

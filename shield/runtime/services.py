@@ -22,6 +22,8 @@ from shield.identity.models import AgentId, SecurityState
 from shield.identity.service import IdentityService
 from shield.incidents.dynamo_service import DynamoIncidentService
 from shield.incidents.service import IncidentService
+from shield.persistence.postgres import get_postgres_store
+from shield.persistence.repositories import PostgresIdentityService, PostgresIncidentService
 from shield.policy.cedar.engine import CedarAdapter
 
 
@@ -33,17 +35,23 @@ class ShieldRuntime:
     """
 
     def __init__(self) -> None:
-        # Use DynamoDB-backed services when table env vars are present
-        self.identity_service: IdentityService = (
-            DynamoIdentityService()
-            if os.environ.get("SHIELD_AGENTS_TABLE")
-            else IdentityService()
-        )
-        self.incident_service: IncidentService = (
-            DynamoIncidentService()
-            if os.environ.get("SHIELD_INCIDENTS_TABLE")
-            else IncidentService()
-        )
+        # Prefer PostgreSQL when configured. Existing DynamoDB deployments remain
+        # supported; local development/tests retain the in-memory adapters.
+        postgres_store = get_postgres_store()
+        if postgres_store is not None:
+            self.identity_service = PostgresIdentityService(postgres_store)
+            self.incident_service = PostgresIncidentService(postgres_store)
+        else:
+            self.identity_service = (
+                DynamoIdentityService()
+                if os.environ.get("SHIELD_AGENTS_TABLE")
+                else IdentityService()
+            )
+            self.incident_service = (
+                DynamoIncidentService()
+                if os.environ.get("SHIELD_INCIDENTS_TABLE")
+                else IncidentService()
+            )
         self.capability_service = CapabilityService()
         self.cedar_adapter = CedarAdapter()
         self.quarantine_service = QuarantineService(self.identity_service)

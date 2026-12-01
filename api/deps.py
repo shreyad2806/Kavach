@@ -17,20 +17,33 @@ from shield.enforcement.quarantine import QuarantineService
 from shield.identity.service import IdentityService
 from shield.incidents.service import IncidentService
 from shield.runtime.services import get_shield_runtime
+from shield.persistence.postgres import get_postgres_store
+from shield.persistence.workflows import WorkflowRepository
 
-# One supervisor for the whole process (workflows are process-local/in-memory).
-_supervisor = WorkflowSupervisor()
+# Construct lazily: FastAPI startup must validate/migrate PostgreSQL before
+# the supervisor opens its durable repository. This also avoids import-time
+# database connections in CLI tools and unit tests.
+_supervisor: WorkflowSupervisor | None = None
+
+
+def _new_supervisor() -> WorkflowSupervisor:
+    store = get_postgres_store()
+    repository = WorkflowRepository(store) if store is not None else None
+    return WorkflowSupervisor(repository=repository)
 
 
 def get_supervisor() -> WorkflowSupervisor:
-    """Return the process-wide WorkflowSupervisor."""
+    """Return the process-wide supervisor, hydrated from PostgreSQL if configured."""
+    global _supervisor
+    if _supervisor is None:
+        _supervisor = _new_supervisor()
     return _supervisor
 
 
 def reset_supervisor() -> WorkflowSupervisor:
     """Replace the process-wide supervisor; intended for controlled test setup."""
     global _supervisor
-    _supervisor = WorkflowSupervisor()
+    _supervisor = _new_supervisor()
     return _supervisor
 
 

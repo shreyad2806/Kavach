@@ -47,6 +47,10 @@ class PostgresStore:
                 cur.execute(sql)
             conn.commit()
 
+    def connection(self):
+        """Borrow a pooled connection; callers own the transaction boundary."""
+        return self._pool.connection()
+
     def ping(self) -> bool:
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
@@ -79,6 +83,15 @@ def get_postgres_store() -> PostgresStore | None:
 
 def reset_postgres_store_for_tests() -> None:
     """Close and clear the module singleton. Intended for tests only."""
+    global _store
+    with _store_lock:
+        if _store is not None:
+            _store.close()
+            _store = None
+
+
+def close_postgres_store() -> None:
+    """Close and clear the process singleton during application shutdown."""
     global _store
     with _store_lock:
         if _store is not None:
