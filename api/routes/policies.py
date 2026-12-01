@@ -1,13 +1,11 @@
-"""Cedar policy introspection — strictly read-only.
+"""Read-only Cedar policy introspection using Cedar's native parser.
 
-The Cedar policy set is loaded from disk by the policy engine.  There is no
-route in this application that can create, edit, or reload a policy: an HTTP
-request must never be able to change what the authorization engine permits.
+The API never edits or reloads policy state. The Cedar engine remains the
+single authority for authorization; this endpoint exposes the checked source
+and parser-derived policy count for operator visibility.
 """
-
-import re
-
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from cedarpy import PolicySet
 
 from api.middleware.auth import require_api_key
 from shield.capabilities.registry import ACTION_CAPABILITY_MAP
@@ -15,41 +13,34 @@ from shield.policy.cedar.engine import _POLICIES_PATH
 
 router = APIRouter(dependencies=[Depends(require_api_key)])
 
-# `permit ( principal == Agent::"x", action == Action::"y", resource == Resource::"z" );`
-_POLICY_RE = re.compile(
-    r"(permit|forbid)\s*\(\s*"
-    r"principal\s*==\s*([^,]+?)\s*,\s*"
-    r"action\s*==\s*([^,]+?)\s*,\s*"
-    r"resource\s*==\s*([^)]+?)\s*\)",
-    re.IGNORECASE,
-)
 
-
-def _parse_policies(cedar_text: str) -> list[dict]:
-    return [
-        {
-            "effect": match.group(1).lower(),
-            "principal": match.group(2).strip(),
-            "action": match.group(3).strip(),
-            "resource": match.group(4).strip(),
-        }
-        for match in _POLICY_RE.finditer(cedar_text)
-    ]
+def _parse_policy_set(cedar_text: str) -> PolicySet:
+    """Parse policy source with Cedar itself; never scrape policy syntax."""
+    try:
+        return PolicySet.from_str(cedar_text)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="The configured Cedar policy set could not be parsed",
+        ) from exc
 
 
 @router.get("/")
 async def list_policies():
-    cedar_text = ""
-    if _POLICIES_PATH.exists():
-        cedar_text = _POLICIES_PATH.read_text(encoding="utf-8")
+    if not _POLICIES_PATH.exists():
+        raise HTTPException(status_code=503, detail="Cedar policy file is unavailable")
 
-    policies = _parse_policies(cedar_text)
+    cedar_text = _POLICIES_PATH.read_text(encoding="utf-8")
+    policy_set = _parse_policy_set(cedar_text)
 
     return {
         "engine": "cedar",
         "mutable": False,
-        "count": len(policies),
-        "policies": policies,
+        "count": len(policy_set),
+        # Individual policy fields are intentionally not reconstructed from
+        # source text. Cedar's native parser validates the full grammar,
+        # including annotations and conditions; raw source remains available.
+        "policies": [],
         "cedar_policies": cedar_text,
         "action_capability_map": {
             action.value: capability.value
