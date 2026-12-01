@@ -428,10 +428,17 @@ class WorkflowSupervisor:
 
         RUNNING -> STOPPING (new phases will not start; the in-flight
         operation finishes), then the executor transitions to STOPPED.
-        CREATED workflows transition directly to STOPPED.  This never
+        CREATED workflows transition directly to STOPPED. This never
         touches agent security state -- Shield owns that.
         """
         workflow = self._get_or_raise(workflow_id)
+        if self._repository is not None:
+            latest = self._repository.get(workflow_id)
+            if latest is not None:
+                # A different API process may have started the workflow since
+                # this supervisor hydrated its local cache.
+                self._workflows[workflow_id] = latest
+                workflow = latest
         if workflow.status == WorkflowStatus.CREATED:
             workflow.status = WorkflowStatus.STOPPED
             workflow.completed_at = datetime.now(timezone.utc)
