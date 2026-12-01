@@ -4,7 +4,11 @@ import time
 import pytest
 
 from shield.persistence.outbox import OutboxJob
-from shield.persistence.worker import OutboxHandlerRegistry, OutboxWorker
+from shield.persistence.worker import (
+    OutboxHandlerRegistry,
+    OutboxWorker,
+    PermanentOutboxError,
+)
 from shield.gateway.models import ActionName, AuthorizationDecision, ResourceName
 from shield.identity.models import AgentId
 from shield.telemetry.events import EventType, SecurityEvent, write_event
@@ -176,3 +180,20 @@ def test_security_telemetry_enqueues_outbox_delivery(monkeypatch, tmp_path):
     assert aggregate_id == event.event_id
     assert payload["event_id"] == event.event_id
     assert payload["policy_decision"] == "ALLOW"
+
+
+
+def test_permanent_handler_error_dead_letters_without_retry():
+    outbox = FakeOutbox([_job()])
+    registry = OutboxHandlerRegistry()
+
+    def reject(_job):
+        raise PermanentOutboxError("invalid event schema")
+
+    registry.register("test.echo", reject)
+    worker = OutboxWorker(outbox, registry, worker_id="worker-invalid")
+    worker.poll_once()
+
+    assert outbox.dead[0][0:2] == ("job-1", "worker-invalid")
+    assert "invalid event schema" in outbox.dead[0][2]
+    assert not outbox.failed
