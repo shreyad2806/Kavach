@@ -47,6 +47,10 @@ class PostgresStore:
                 cur.execute(sql)
             conn.commit()
 
+    def connection(self):
+        """Borrow a pooled connection; callers own the transaction boundary."""
+        return self._pool.connection()
+
     def ping(self) -> bool:
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
