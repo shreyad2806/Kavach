@@ -112,6 +112,8 @@ def test_expired_lease_can_be_reclaimed_and_old_owner_cannot_ack(postgres_store)
         )
         conn.commit()
 
+    # Even before another worker reclaims it, an expired owner may not settle.
+    assert outbox.acknowledge(job_id, "worker-old") is False
     second = outbox.claim("worker-new", limit=1)[0]
     assert second.job_id == job_id
     assert second.attempts == first.attempts + 1
