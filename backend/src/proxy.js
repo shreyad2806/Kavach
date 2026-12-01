@@ -38,9 +38,7 @@ export async function proxyTo(path, req, res, { timeoutMs: overrideMs } = {}) {
   if (base && !/^https?:\/\//i.test(base)) base = `http://${base}`;
   if (base) base = base.replace(/\/+$/, "");
   if (!base) {
-    return res
-      .status(500)
-      .json({ error: "Backend misconfigured", detail: "PYTHON_API_URL is not set" });
+    return res.status(503).json({ error: "Control plane is not configured" });
   }
 
   const url = `${base}${path}${buildQuery(req.query)}`;
@@ -50,6 +48,7 @@ export async function proxyTo(path, req, res, { timeoutMs: overrideMs } = {}) {
   // Forward the API key so upstream routes that require it can authorize.
   const apiKey = req.headers["x-api-key"];
   if (apiKey) headers["x-api-key"] = apiKey;
+  if (req.requestId) headers["x-request-id"] = req.requestId;
 
   const init = {
     method: req.method,
@@ -72,18 +71,16 @@ export async function proxyTo(path, req, res, { timeoutMs: overrideMs } = {}) {
         detail: `Python API did not respond within ${timeoutMs}ms`,
       });
     }
-    return res
-      .status(502)
-      .json({ error: "Python API unreachable", detail: err?.message ?? String(err) });
+    console.error("Python control plane request failed", { requestId: req.requestId, name: err?.name || "Error" });
+    return res.status(502).json({ error: "Python control plane is unreachable", request_id: req.requestId });
   }
 
   let text;
   try {
     text = await upstream.text();
   } catch (err) {
-    return res
-      .status(502)
-      .json({ error: "Failed to read upstream response", detail: err?.message ?? String(err) });
+    console.error("Failed to read control plane response", { requestId: req.requestId, name: err?.name || "Error" });
+    return res.status(502).json({ error: "Failed to read control plane response", request_id: req.requestId });
   }
 
   if (!text) {
@@ -97,6 +94,7 @@ export async function proxyTo(path, req, res, { timeoutMs: overrideMs } = {}) {
     return res.status(upstream.status >= 400 ? upstream.status : 502).json({
       error: "Upstream returned a non-JSON response",
       status: upstream.status,
+      request_id: req.requestId,
     });
   }
 }
