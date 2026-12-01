@@ -261,6 +261,8 @@ def stop_workflow(workflow_id: str) -> dict:
         return _workflow_snapshot(get_supervisor().stop_workflow(workflow_id))
     except WorkflowNotFoundError:
         raise HTTPException(status_code=404, detail=f"Workflow '{workflow_id}' not found")
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 @router.get("/{workflow_id}/events")
