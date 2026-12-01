@@ -806,7 +806,13 @@ class WorkflowSupervisor:
     def _make_stop_check(self, workflow_id: str) -> Callable[[], bool]:
         def check() -> bool:
             workflow = self._workflows.get(workflow_id)
-            return bool(workflow and workflow.status == WorkflowStatus.STOPPING)
+            if workflow and workflow.status == WorkflowStatus.STOPPING:
+                return True
+            # A stop may be requested through another API process. The
+            # durable event is the cross-process signal at phase boundaries.
+            if self._repository is not None:
+                return self._repository.stop_requested(workflow_id)
+            return False
 
         return check
 
