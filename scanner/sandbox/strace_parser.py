@@ -55,7 +55,6 @@ def _split_syscall(line: str) -> tuple[str, list[str]] | None:
     if not all(ch.isalnum() or ch == "_" for ch in name):
         return None
 
-    args_text = []
     depth = 0
     quote = None
     escaped = False
@@ -147,8 +146,9 @@ def _classify(name: str, arguments: list[str]) -> tuple[SandboxEventType, bool] 
             return SandboxEventType.PROCESS_SPAWN, False
         return SandboxEventType.PROCESS_SPAWN, True
     if name == "connect":
-        # AF_UNIX sockets are local IPC, not outbound network connections.
-        if "AF_INET" in joined or "AF_INET6" in joined:
+        # strace protocol family names are case-insensitive in our normalized
+        # argument stream; compare against the normalized form.
+        if "af_inet" in joined or "af_inet6" in joined:
             return SandboxEventType.NETWORK_CONNECT, True
         return None
     if name in {"sendto", "sendmsg"} and ("htons(53)" in joined or "sin_port=53" in joined):
