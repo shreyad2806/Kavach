@@ -1,7 +1,8 @@
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from urllib.parse import urlsplit
 
 
 class ArtifactType(str, Enum):
@@ -29,8 +30,20 @@ class ArtifactRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     artifact_type: ArtifactType = Field(..., description="Type of artifact being submitted.")
-    source_url: str = Field(..., min_length=1, description="External URL to download the artifact from.")
-    requested_by: str = Field(..., min_length=1, description="Agent ID or operator identity submitting the request.")
+    source_url: str = Field(..., min_length=1, max_length=2048, description="Public HTTPS URL to download the artifact from.")
+    requested_by: str = Field(..., min_length=1, max_length=128, description="Agent ID or operator identity submitting the request.")
+
+    @field_validator("source_url")
+    @classmethod
+    def require_public_https_url_shape(cls, value: str) -> str:
+        parsed = urlsplit(value)
+        if parsed.scheme.lower() != "https" or not parsed.hostname:
+            raise ValueError("source_url must be an absolute HTTPS URL")
+        if parsed.username or parsed.password:
+            raise ValueError("source_url must not contain embedded credentials")
+        if parsed.port not in (None, 443):
+            raise ValueError("source_url must use the standard HTTPS port")
+        return value
 
 
 class ArtifactRecord(BaseModel):
