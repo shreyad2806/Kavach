@@ -85,6 +85,12 @@ Once enqueued, the outbox row is durable and retried until acknowledged or
 dead-lettered. Add new topics only with a reviewed handler and an explicit
 idempotency strategy.
 
+Domain services can call `enqueue_in_transaction(cursor, ...)` to insert an
+outbox row in the same database transaction as the state change that requires
+follow-up work. The convenience `enqueue(...)` method owns and commits its
+own transaction; authorization telemetry uses this path because it is an
+audit side effect rather than a domain-state mutation.
+
 Workers claim with PostgreSQL `FOR UPDATE SKIP LOCKED`, increment attempts,
 and own the lease by `locked_by`. Long handlers renew `locked_at`; stale
 leases can be reclaimed. Acknowledgement, failure, and lease renewal are
