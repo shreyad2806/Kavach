@@ -203,10 +203,11 @@ def write_event(
     """
     Emit exactly one SecurityEvent to the Kavach audit sinks.
 
-    Three sinks, all best-effort and independent of each other:
+    Four sinks, all best-effort and independent of each other:
       1. the append-only JSONL audit file (one complete JSON object per line)
       2. the current-session in-memory buffer (read APIs / dashboard)
-      3. the centralized ``kavach.audit`` structured logger
+      3. the PostgreSQL outbox (asynchronous durable audit delivery)
+      4. the centralized ``kavach.audit`` structured logger
 
     Telemetry is an audit side effect, never an authorization gate, so a
     failure in any sink is contained here and can never change a verdict.
