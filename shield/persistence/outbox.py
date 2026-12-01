@@ -114,8 +114,9 @@ class PostgresOutbox:
                 """UPDATE kavach_job_outbox
                    SET locked_at=now(), updated_at=now()
                    WHERE job_id=%s AND status='PROCESSING' AND locked_by=%s
+                     AND locked_at >= now() - (%s * interval '1 second')
                    RETURNING job_id""",
-                (job_id, worker_id),
+                (job_id, worker_id, self.lease_seconds),
             )
             changed = cur.fetchone() is not None
             conn.commit()
@@ -127,8 +128,9 @@ class PostgresOutbox:
             """UPDATE kavach_job_outbox
                SET status='DEAD', locked_at=NULL, locked_by=NULL,
                    last_error=%s, updated_at=now()
-               WHERE job_id=%s AND status='PROCESSING' AND locked_by=%s""",
-            (error[:4000], job_id, worker_id),
+               WHERE job_id=%s AND status='PROCESSING' AND locked_by=%s
+                 AND locked_at >= now() - (%s * interval '1 second')""",
+            (error[:4000], job_id, worker_id, self.lease_seconds),
         )
 
     def acknowledge(self, job_id: str, worker_id: str) -> bool:
@@ -136,8 +138,9 @@ class PostgresOutbox:
             """UPDATE kavach_job_outbox
                SET status='COMPLETED', locked_at=NULL, locked_by=NULL,
                    last_error=NULL, updated_at=now()
-               WHERE job_id=%s AND status='PROCESSING' AND locked_by=%s""",
-            (job_id, worker_id),
+               WHERE job_id=%s AND status='PROCESSING' AND locked_by=%s
+                 AND locked_at >= now() - (%s * interval '1 second')""",
+            (job_id, worker_id, self.lease_seconds),
         )
 
     def fail(self, job_id: str, worker_id: str, error: str) -> bool:
@@ -154,9 +157,11 @@ class PostgresOutbox:
                        locked_at=NULL, locked_by=NULL, last_error=%s,
                        updated_at=now()
                    WHERE job_id=%s AND status='PROCESSING' AND locked_by=%s
+                     AND locked_at >= now() - (%s * interval '1 second')
                    RETURNING job_id""",
                 (self.max_attempts, self.max_attempts, self.max_backoff_seconds,
-                 self.base_backoff_seconds, error[:4000], job_id, worker_id),
+                 self.base_backoff_seconds, error[:4000], job_id, worker_id,
+                 self.lease_seconds),
             )
             changed = cur.fetchone() is not None
             conn.commit()
