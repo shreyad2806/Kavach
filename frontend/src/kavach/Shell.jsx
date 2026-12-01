@@ -78,14 +78,7 @@ export function TopBar({
 
   return (
     <header className="kv-top">
-      <div className="kv-env" role="tablist" aria-label="Environment">
-        <button role="tab" aria-selected={env === "simulator"} className={env === "simulator" ? "is-on" : ""} onClick={() => onEnv("simulator")}>
-          <Play size={15} fill="currentColor" /> Simulator
-        </button>
-        <button role="tab" aria-selected={env === "production"} className={env === "production" ? "is-on" : ""} onClick={() => onEnv("production")}>
-          <PlusCircle size={17} strokeWidth={1.6} /> Production
-        </button>
-      </div>
+      <div className="kv-top-label"><Shield size={17}/><span>SIMULATOR</span></div>
 
       <label className="kv-search">
         <Search size={18} />
