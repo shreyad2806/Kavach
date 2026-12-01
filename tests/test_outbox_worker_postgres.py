@@ -31,6 +31,23 @@ def _count(store, sql, params=()):
         return cur.fetchone()[0]
 
 
+def test_enqueue_in_transaction_obeys_caller_rollback(postgres_store):
+    outbox = PostgresOutbox(postgres_store)
+    aggregate_id = f"rollback-{uuid.uuid4().hex}"
+
+    with postgres_store.connection() as conn, conn.cursor() as cur:
+        outbox.enqueue_in_transaction(
+            cur, "test.transaction", aggregate_id, {"must_rollback": True}
+        )
+        conn.rollback()
+
+    assert _count(
+        postgres_store,
+        "SELECT count(*) FROM kavach_job_outbox WHERE aggregate_id=%s",
+        (aggregate_id,),
+    ) == 0
+
+
 def test_concurrent_workers_claim_disjoint_jobs(postgres_store):
     outbox = PostgresOutbox(postgres_store, lease_seconds=30)
     prefix = f"claim-{uuid.uuid4().hex}"
