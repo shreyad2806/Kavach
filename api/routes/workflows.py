@@ -104,9 +104,8 @@ def _workflow_snapshot(workflow) -> dict:
 def reset_demo_session() -> dict:
     """Start a clean demo session.
 
-    Releases every agent, forgets the current session's authorization events,
-    clears in-memory incidents and the process-local workflow view, and leaves
-    durable workflow history and the permanent audit log untouched.
+    Releases every agent, clears current-session authorization events and
+    process-local workflow state, and retains durable incident/workflow history.
 
     This is a presentation control, not a security control: it can only ever
     move agents back to ACTIVE through the same enforcement service the
@@ -119,15 +118,19 @@ def reset_demo_session() -> dict:
 
     runtime.incident_service.clear()
     clear_events()
-    get_supervisor().reset()
+    supervisor = get_supervisor()
+    supervisor.reset()
 
+    # In durable mode clear() intentionally preserves incident history and
+    # reset() only clears the process-local workflow view. Return actual counts
+    # instead of claiming persistent records were deleted.
     return {
         "status": "reset",
         "agents": _agent_states(),
-        "workflows": 0,
-        "incidents": 0,
+        "workflows": len(supervisor.list_workflows()),
+        "incidents": len(runtime.incident_service.list_all()),
         "events": 0,
-        "workflow_history": "retained",
+        "workflow_history": "retained" if getattr(supervisor, "_repository", None) else "cleared",
     }
 
 
