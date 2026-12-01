@@ -88,3 +88,12 @@ def reset_postgres_store_for_tests() -> None:
         if _store is not None:
             _store.close()
             _store = None
+
+
+def close_postgres_store() -> None:
+    """Close and clear the process singleton during application shutdown."""
+    global _store
+    with _store_lock:
+        if _store is not None:
+            _store.close()
+            _store = None
