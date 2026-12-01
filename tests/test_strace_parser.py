@@ -55,3 +55,14 @@ def test_parses_dns_sendto():
     assert len(events) == 1
     assert events[0]["event_type"] == SandboxEventType.DNS_LOOKUP.value
     assert events[0]["suspicious"] is False
+
+
+def test_sandbox_interpreter_startup_is_not_marked_suspicious():
+    events = observe("artifact-6", 'execve("/usr/local/bin/python3", ["python3", "main.py"], 0x7ffd) = 0')
+    assert len(events) == 1
+    assert events[0]["event_type"] == SandboxEventType.PROCESS_SPAWN.value
+    assert events[0]["suspicious"] is False
+
+
+def test_unix_domain_socket_is_not_reported_as_network_egress():
+    assert observe("artifact-7", 'connect(3, {sa_family=AF_UNIX, sun_path="/run/service.sock"}, 110) = 0') == []
