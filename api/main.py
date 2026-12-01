@@ -35,6 +35,10 @@ async def _startup():
 
 @app.on_event("shutdown")
 async def _shutdown():
+    # Close the shared PostgreSQL pool cleanly during Render restarts/deploys.
+    store = get_postgres_store()
+    if store is not None:
+        store.close()
     log.info("Kavach API shutting down")
 
 
