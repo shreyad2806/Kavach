@@ -1,4 +1,4 @@
-"""
+""" 
 Context-aware deterministic anomaly orchestration for Kavach Shield.
 
 This module consumes a typed ActionRequest and observable request metadata.
@@ -54,6 +54,12 @@ def _evaluate(request: ActionRequest) -> list[tuple[ReasonCode, bool, str]]:
     if check_environment_context(request):
         contextual.append(("environment", _CONTEXT_EXPLANATIONS["UNSAFE_ENVIRONMENT_CONTEXT"]))
 
+    suspicious_explanation = (
+        "; ".join(message for _, message in contextual)
+        if contextual and not suspicious
+        else SIGNAL_EXPLANATIONS[ReasonCode.SUSPICIOUS_BEHAVIOR]
+    )
+
     return [
         (code, fired, SIGNAL_EXPLANATIONS[code])
         for code, fired in checks
@@ -61,10 +67,7 @@ def _evaluate(request: ActionRequest) -> list[tuple[ReasonCode, bool, str]]:
         (
             ReasonCode.SUSPICIOUS_BEHAVIOR,
             suspicious or bool(contextual),
-            (
-                SIGNAL_EXPLANATIONS[ReasonCode.SUSPICIOUS_BEHAVIOR]
-                if suspicious else "; ".join(message for _, message in contextual)
-            ),
+            suspicious_explanation,
         )
     ]
 
