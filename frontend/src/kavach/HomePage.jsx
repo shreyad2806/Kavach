@@ -1,6 +1,6 @@
 import { useRef, useState, useEffect } from "react";
 import {
-  BarChart3, Check, ChevronDown, ClipboardList,
+  ArrowRight, BarChart3, Check, ChevronDown, ClipboardList,
   Info, Layers, Play, ShieldCheck, Zap, FlaskConical,
 } from "lucide-react";
 import HeroVisual from "./HeroVisual.jsx";
