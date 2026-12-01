@@ -56,8 +56,9 @@ CHECK_KEYS = {
 
 
 @pytest.fixture(autouse=True)
-def fresh_session():
-    """Each test starts from a clean demo session (no leaked security state)."""
+def fresh_session(monkeypatch):
+    """Each test starts with explicit test credentials and clean security state."""
+    monkeypatch.setenv("API_KEY", "test-key")
     reset_shield_runtime()
     reset_supervisor()
     clear_events()
@@ -69,7 +70,7 @@ def fresh_session():
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    return TestClient(app, headers={"x-api-key": "test-key"})
 
 
 def _states(client) -> dict[str, str]:
