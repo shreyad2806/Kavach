@@ -13,7 +13,9 @@ from scanner.models.sandbox import SandboxEventType
 
 
 _SECRET_MARKERS = (
+    "/etc/passwd",
     "/etc/shadow",
+    "/etc/hosts",
     "/.aws/credentials",
     "/.ssh/",
     "/proc/",
@@ -63,7 +65,7 @@ def _split_syscall(line: str) -> tuple[str, list[str]] | None:
         if quote:
             if escaped:
                 escaped = False
-            elif char == "\\\\":
+            elif char == "\\":
                 escaped = True
             elif char == quote:
                 quote = None
