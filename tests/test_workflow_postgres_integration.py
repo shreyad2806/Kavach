@@ -5,10 +5,11 @@ database to run these tests. They are skipped in environments without one.
 """
 import json
 import os
+import threading
 import uuid
 import pytest
 
-from agents.supervisor.service import WorkflowSupervisor
+from agents.supervisor.service import WorkflowSupervisor, _WorkflowStopped
 from agents.supervisor.models import WorkflowStatus
 from shield.persistence.postgres import PostgresStore
 from shield.persistence.workflows import WorkflowRepository, WorkflowTransitionConflict
@@ -87,3 +88,32 @@ def test_stale_running_workflow_is_failed_without_replay(postgres_store):
     assert "automatic replay is disabled" in recovered.error
     assert recovered.events[-1].event_type.value == "WORKFLOW_FAILED"
     assert recovered.events[-1].detail["recovered_after_restart"] is True
+
+
+def test_stop_request_is_visible_across_supervisors(postgres_store):
+    repository_a = WorkflowRepository(postgres_store)
+    supervisor_a = WorkflowSupervisor(repository=repository_a)
+    workflow_id = supervisor_a.create_workflow(f"stop-signal-{uuid.uuid4().hex}")
+
+    supervisor_b = WorkflowSupervisor(repository=WorkflowRepository(postgres_store))
+    entered = threading.Event()
+    release = threading.Event()
+
+    def wait_for_stop(workflow):
+        entered.set()
+        assert release.wait(timeout=10)
+        if supervisor_a._stop_check_for(workflow.workflow_id)():
+            raise _WorkflowStopped()
+
+    supervisor_a._execute = wait_for_stop
+    supervisor_a.start_workflow_async(workflow_id)
+    assert entered.wait(timeout=10)
+
+    supervisor_b.stop_workflow(workflow_id)
+    assert repository_a.stop_requested(workflow_id) is True
+    release.set()
+
+    stopped = supervisor_a.wait_for_completion(workflow_id, timeout=10)
+    assert stopped.status == WorkflowStatus.STOPPED
+    assert repository_a.stop_requested(workflow_id) is False
+
