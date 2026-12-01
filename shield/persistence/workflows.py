@@ -210,6 +210,24 @@ class WorkflowRepository:
             ids = [row[0] for row in cur.fetchall()]
         return [workflow for workflow_id in ids if (workflow := self.get(workflow_id))]
 
+    def stop_requested(self, workflow_id: str) -> bool:
+        """Read a cooperative stop request written by any API process."""
+        with self._store.connection() as conn, conn.cursor() as cur:
+            cur.execute(
+                """SELECT EXISTS (
+                       SELECT 1
+                       FROM workflows w
+                       WHERE w.workflow_id=%s AND w.status='RUNNING'
+                         AND EXISTS (
+                             SELECT 1 FROM workflow_events e
+                             WHERE e.workflow_id=w.workflow_id
+                               AND e.event_type='WORKFLOW_STOP_REQUESTED'
+                         )
+                   )""",
+                (workflow_id,),
+            )
+            return bool(cur.fetchone()[0])
+
     def recover_interrupted(self) -> int:
         """Fail interrupted runs without replaying potentially side-effecting work."""
         message = (
