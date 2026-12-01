@@ -23,6 +23,10 @@ from shield.persistence.postgres import close_postgres_store, get_postgres_store
 logger = logging.getLogger("kavach.outbox")
 
 
+class PermanentOutboxError(ValueError):
+    """A malformed or unsupported job that must not consume retry attempts."""
+
+
 class OutboxHandlerRegistry:
     """Explicit allowlist mapping durable topics to trusted Python handlers."""
 
@@ -68,20 +72,27 @@ class SecurityEventPersistHandler:
         payload = job.payload
         missing = [field for field in self.REQUIRED_FIELDS if not payload.get(field)]
         if missing:
-            raise ValueError(
+            raise PermanentOutboxError(
                 "security event payload is missing required fields: "
                 + ", ".join(missing)
             )
         if payload.get("policy_decision") not in {"ALLOW", "DENY"}:
-            raise ValueError("security event policy_decision must be ALLOW or DENY")
+            raise PermanentOutboxError(
+                "security event policy_decision must be ALLOW or DENY"
+            )
 
         import json
 
-        occurred_at = datetime.fromisoformat(
-            payload["timestamp"].replace("Z", "+00:00")
-        )
+        try:
+            occurred_at = datetime.fromisoformat(
+                payload["timestamp"].replace("Z", "+00:00")
+            )
+        except (TypeError, ValueError) as exc:
+            raise PermanentOutboxError("security event timestamp is invalid") from exc
         if occurred_at.tzinfo is None:
-            raise ValueError("security event timestamp must include a timezone")
+            raise PermanentOutboxError(
+                "security event timestamp must include a timezone"
+            )
 
         with self._store.connection() as conn, conn.cursor() as cur:
             cur.execute(
@@ -202,6 +213,19 @@ class OutboxWorker:
             # Handler implementations must be idempotent: a process can die
             # after the side effect commits but before acknowledgement.
             handler(job)
+        except PermanentOutboxError as exc:
+            settled = self.outbox.dead_letter(
+                job.job_id, self.worker_id, str(exc)
+            )
+            logger.error(
+                "outbox job rejected as permanently invalid",
+                extra={
+                    "worker_id": self.worker_id,
+                    "job_id": job.job_id,
+                    "topic": job.topic,
+                    "settled": settled,
+                },
+            )
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
             settled = self.outbox.fail(job.job_id, self.worker_id, error)
