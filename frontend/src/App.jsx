@@ -243,7 +243,7 @@ function ScannerPage(){
   const verdict=report?.verdict?.decision||report?.status||"";
   const tone=verdict==="APPROVED"?"success":verdict==="BLOCKED"?"danger":verdict==="REVIEW_REQUIRED"?"warning":"muted";
   return <>
-    <Heading eyebrow="PRE-EXECUTION SECURITY" title="Artifact scanner" desc="Submit a public artifact URL to the backend scanner. A verdict appears only when the configured scanning pipeline returns one." action={<Badge tone="info" dot>Backend scanner</Badge>}/>
+    <Heading eyebrow="PRE-EXECUTION SECURITY" title="Artifact scanner" desc="Submit a public HTTPS archive or package URL to the backend scanner. A verdict appears only when the configured scanning pipeline returns one." action={<Badge tone="info" dot>Backend scanner</Badge>}/>
     <div className="two-col">
       <Panel title="Submit an artifact" sub="The backend downloads and quarantines the artifact before scanning">
         <div className="policy-detail">
@@ -253,8 +253,8 @@ function ScannerPage(){
             <option value="python_package">Python package</option>
             <option value="generic_file">Generic file / archive</option>
           </select>
-          <label className="caps-label" htmlFor="artifact-url">PUBLIC HTTPS URL</label>
-          <input id="artifact-url" className="ref-scenario-button" type="url" value={sourceUrl} onChange={e=>setSourceUrl(e.target.value)} placeholder="https://github.com/owner/repository" disabled={phase==="submitting"||phase==="polling"}/>
+          <label className="caps-label" htmlFor="artifact-url">PUBLIC HTTPS ARCHIVE / PACKAGE URL</label>
+          <input id="artifact-url" className="ref-scenario-button" type="url" value={sourceUrl} onChange={e=>setSourceUrl(e.target.value)} placeholder="https://github.com/owner/repository/archive/refs/heads/main.zip" disabled={phase==="submitting"||phase==="polling"}/>
           <div className="button-row">
             <Button kind="outline" onClick={clear}>Clear</Button>
             <Button onClick={scan} disabled={!sourceUrl.trim()||phase==="submitting"||phase==="polling"} icon={ScanLine}>{phase==="submitting"?"Submitting…":phase==="polling"?"Scanning…":"Submit for scan"}</Button>
