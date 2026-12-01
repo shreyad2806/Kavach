@@ -57,6 +57,7 @@ class WorkflowRepository:
         return {
             "result": workflow.result,
             "current_agent": workflow.current_agent,
+            "heartbeat_at": datetime.now(timezone.utc).isoformat(),
             "phases": [
                 {
                     "agent": phase.agent,
@@ -221,6 +222,10 @@ class WorkflowRepository:
                    SET status='FAILED', completed_at=now(), error=%s,
                        version=version+1
                    WHERE status IN ('RUNNING', 'QUEUED')
+                     AND COALESCE(
+                         NULLIF(result->>'heartbeat_at', '')::timestamptz,
+                         started_at
+                     ) < now() - interval '30 minutes'
                    RETURNING workflow_id""",
                 (message,),
             )
