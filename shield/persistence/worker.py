@@ -141,13 +141,19 @@ class OutboxWorker:
         self._stop.set()
 
     def poll_once(self) -> int:
-        """Claim and process one batch; returns the number of claimed jobs."""
-        jobs = self.outbox.claim(self.worker_id, limit=self.batch_size)
-        # Once a batch is leased, settle every claimed row before honoring
-        # shutdown; otherwise unprocessed rows remain locked until expiry.
-        for job in jobs:
-            self._process(job)
-        return len(jobs)
+        """Process up to batch_size jobs without holding idle leases."""
+        processed = 0
+        while processed < self.batch_size and not self._stop.is_set():
+            # Claim one at a time because this worker executes handlers
+            # synchronously. Claiming a large batch would start every lease
+            # before later jobs begin processing, allowing idle leases to
+            # expire while waiting behind a slow handler.
+            jobs = self.outbox.claim(self.worker_id, limit=1)
+            if not jobs:
+                break
+            self._process(jobs[0])
+            processed += 1
+        return processed
 
     def run_forever(self) -> None:
         logger.info(
