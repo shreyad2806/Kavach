@@ -422,10 +422,27 @@ class WorkflowSupervisor:
         if workflow.status == WorkflowStatus.CREATED:
             workflow.status = WorkflowStatus.STOPPED
             workflow.completed_at = datetime.now(timezone.utc)
-            self._record_event(workflow, WorkflowEventType.WORKFLOW_STOPPED)
+            try:
+                self._record_event(
+                    workflow,
+                    WorkflowEventType.WORKFLOW_STOPPED,
+                    expected_status=WorkflowStatus.CREATED,
+                )
+            except Exception:
+                workflow.status = WorkflowStatus.CREATED
+                workflow.completed_at = None
+                raise
         elif workflow.status == WorkflowStatus.RUNNING:
             workflow.status = WorkflowStatus.STOPPING
-            self._record_event(workflow, WorkflowEventType.WORKFLOW_STOP_REQUESTED)
+            try:
+                self._record_event(
+                    workflow,
+                    WorkflowEventType.WORKFLOW_STOP_REQUESTED,
+                    expected_status=WorkflowStatus.RUNNING,
+                )
+            except Exception:
+                workflow.status = WorkflowStatus.RUNNING
+                raise
         return workflow
 
     def get_workflow(self, workflow_id: str) -> Workflow:
