@@ -59,6 +59,7 @@ def test_concurrent_start_uses_database_compare_and_set(postgres_store):
     supervisor_a.start_workflow_async(workflow_id)
     with pytest.raises((WorkflowTransitionConflict, RuntimeError)):
         supervisor_b.start_workflow_async(workflow_id)
+    supervisor_a.wait_for_completion(workflow_id, timeout=30)
 
 
 def test_stale_running_workflow_is_failed_without_replay(postgres_store):
