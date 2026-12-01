@@ -429,7 +429,11 @@ class WorkflowSupervisor:
         return workflow
 
     def get_workflow(self, workflow_id: str) -> Workflow:
-        """Return the workflow object for an id."""
+        """Return the latest persisted snapshot when durable storage is enabled."""
+        if self._repository is not None:
+            workflow = self._repository.get(workflow_id)
+            if workflow is not None:
+                return workflow
         return self._get_or_raise(workflow_id)
 
     def list_workflows(self) -> list[Workflow]:
@@ -453,8 +457,8 @@ class WorkflowSupervisor:
         self._threads.clear()
 
     def get_workflow_events(self, workflow_id: str) -> list[WorkflowEvent]:
-        """Return supervisor lifecycle events correlated by workflow_id."""
-        return list(self._get_or_raise(workflow_id).events)
+        """Return the latest persisted lifecycle events for a workflow."""
+        return list(self.get_workflow(workflow_id).events)
 
     # ------------------------------------------------------------------
     # Canonical workflow body (single authoritative execution path)
