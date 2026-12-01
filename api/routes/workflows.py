@@ -124,13 +124,14 @@ def reset_demo_session() -> dict:
     # In durable mode clear() intentionally preserves incident history and
     # reset() only clears the process-local workflow view. Return actual counts
     # instead of claiming persistent records were deleted.
+    repository = getattr(supervisor, "_repository", None)
     return {
         "status": "reset",
         "agents": _agent_states(),
-        "workflows": len(supervisor.list_workflows()),
+        "workflows": len(repository.list_all()) if repository is not None else 0,
         "incidents": len(runtime.incident_service.list_all()),
         "events": 0,
-        "workflow_history": "retained" if getattr(supervisor, "_repository", None) else "cleared",
+        "workflow_history": "retained" if repository is not None else "cleared",
     }
 
 
