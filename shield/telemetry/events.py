@@ -230,6 +230,32 @@ def write_event(
     except Exception as exc:  # pragma: no cover - defensive
         logging.getLogger(__name__).warning("Failed to record session event: %s", exc)
 
+    # Durable audit sink. Telemetry is best-effort and never changes a verdict.
+    try:
+        from shield.persistence.postgres import get_postgres_store
+        store = get_postgres_store()
+        if store is not None:
+            with store.connection() as conn, conn.cursor() as cur:
+                cur.execute(
+                    """INSERT INTO security_events
+                       (event_id, occurred_at, workflow_id, event_type,
+                        policy_decision, source_agent, target_agent,
+                        request_id, task_id, payload)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                       ON CONFLICT (event_id) DO NOTHING""",
+                    (
+                        event.event_id, event.timestamp, event.workflow_id,
+                        event.event_type.value, event.policy_decision.value,
+                        event.source_agent.value, event.target_agent.value,
+                        event.request_id, event.task_id, json.dumps(payload),
+                    ),
+                )
+                conn.commit()
+    except Exception as exc:  # pragma: no cover - audit sink must not gate auth
+        logging.getLogger(__name__).error(
+            "Failed to persist security event %s: %s", event.event_id, exc
+        )
+
     level = (
         logging.WARNING
         if event.policy_decision == AuthorizationDecision.DENY
