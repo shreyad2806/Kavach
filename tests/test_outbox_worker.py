@@ -114,7 +114,7 @@ def test_worker_renews_lease_while_handler_runs():
     assert outbox.acked == [("job-1", "worker-heartbeat")]
 
 
-def test_graceful_stop_set_during_batch_does_not_abandon_claimed_jobs():
+def test_graceful_stop_does_not_claim_jobs_it_cannot_process():
     jobs = [_job(job_id="job-1"), _job(job_id="job-2")]
     outbox = FakeOutbox(jobs)
     registry = OutboxHandlerRegistry()
@@ -125,8 +125,9 @@ def test_graceful_stop_set_during_batch_does_not_abandon_claimed_jobs():
         worker.stop()
 
     registry.register("test.echo", handler)
-    worker = OutboxWorker(outbox, registry, worker_id="worker-stop")
+    worker = OutboxWorker(outbox, registry, worker_id="worker-stop", batch_size=10)
     worker.poll_once()
 
-    assert processed == ["job-1", "job-2"]
-    assert len(outbox.acked) == 2
+    assert processed == ["job-1"]
+    assert len(outbox.acked) == 1
+    assert [job.job_id for job in outbox.jobs] == ["job-2"]
