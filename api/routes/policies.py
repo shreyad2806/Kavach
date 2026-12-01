@@ -4,6 +4,8 @@ The API never edits or reloads policy state. The Cedar engine remains the
 single authority for authorization; this endpoint exposes the checked source
 and parser-derived policy count for operator visibility.
 """
+from functools import lru_cache
+
 from fastapi import APIRouter, Depends, HTTPException
 from cedarpy import PolicySet
 
@@ -14,6 +16,7 @@ from shield.policy.cedar.engine import _POLICIES_PATH
 router = APIRouter(dependencies=[Depends(require_api_key)])
 
 
+@lru_cache(maxsize=1)
 def _parse_policy_set(cedar_text: str) -> PolicySet:
     """Parse policy source with Cedar itself; never scrape policy syntax."""
     try:
