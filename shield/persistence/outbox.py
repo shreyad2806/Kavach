@@ -33,16 +33,32 @@ class PostgresOutbox:
         self.base_backoff_seconds = base_backoff_seconds
         self.max_backoff_seconds = max_backoff_seconds
 
-    def enqueue(self, topic: str, aggregate_id: str, payload: dict[str, Any]) -> str:
+    def enqueue_in_transaction(
+        self,
+        cursor,
+        topic: str,
+        aggregate_id: str,
+        payload: dict[str, Any],
+    ) -> str:
+        """Insert using a caller-owned cursor/transaction.
+
+        Domain services should use this method in the same transaction as the
+        state change that requires follow-up work. The caller owns commit or
+        rollback; this method never commits independently.
+        """
         if not topic.strip() or not aggregate_id.strip():
             raise ValueError("topic and aggregate_id are required")
+        cursor.execute(
+            """INSERT INTO kavach_job_outbox(topic, aggregate_id, payload)
+               VALUES (%s, %s, %s::jsonb) RETURNING job_id""",
+            (topic, aggregate_id, json.dumps(payload)),
+        )
+        return str(cursor.fetchone()[0])
+
+    def enqueue(self, topic: str, aggregate_id: str, payload: dict[str, Any]) -> str:
+        """Convenience enqueue for events without a parent domain transaction."""
         with self.store.connection() as conn, conn.cursor() as cur:
-            cur.execute(
-                """INSERT INTO kavach_job_outbox(topic, aggregate_id, payload)
-                   VALUES (%s, %s, %s::jsonb) RETURNING job_id""",
-                (topic, aggregate_id, json.dumps(payload)),
-            )
-            job_id = str(cur.fetchone()[0])
+            job_id = self.enqueue_in_transaction(cur, topic, aggregate_id, payload)
             conn.commit()
         return job_id
 
